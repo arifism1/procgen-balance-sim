@@ -6,7 +6,7 @@
 
 **Depths** is a turn-based roguelike for the browser: ten floors of torch-lit dungeon, one Lich at the bottom, no second chances. Underneath it is a measured engineering project. The map generator was picked by benchmarking three algorithms over 1,000 seeds. The difficulty was tuned by letting a scripted bot play the real game thousands of times, then checking the result on seeds the tuner never saw.
 
-**[Play Depths in the browser](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/)** · [game page](https://gamedev-portfolio-eight.vercel.app/games/procgen-balance-sim/)
+**[Play Depths in the browser](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/)** · [study page](https://gamedev-portfolio-eight.vercel.app/studies/procgen-balance-sim/)
 
 > **Key findings** (from [`results/summary.json`](results/summary.json))
 > - **Balance on held-out seeds, for this bot playing the real rules:** median 5 · 19.1% wins, against a target of median floor 5 with 15–25% wins. With the shipped knobs (hp×2.15 dmg×1.475 floor-growth×1) the bot wins 19.1% [18.3%, 19.9%] of 10,000 runs on seeds 100,000–109,999. With the naive knobs it reaches median 10 and wins 100.0% [99.9%, 100.0%]. The claim is about the scripted bot in `src/game/bot.ts`, not about human players.
@@ -107,7 +107,7 @@ Only the files the game uses are copied into `public/`, with Kenney's licence fi
 ## Play
 
 - **[Play Depths](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/)** in the browser (keyboard, mouse, touch or gamepad).
-- **[Game page](https://gamedev-portfolio-eight.vercel.app/games/procgen-balance-sim/)** on the portfolio site, with the trailer and the engineering write-up.
+- **[Study page](https://gamedev-portfolio-eight.vercel.app/studies/procgen-balance-sim/)** on the portfolio site, with every result, the run metadata and the playable game.
 - The original generator demo is at `lab.html`: one map per seed for each generator, with live metrics.
 
 ## Tech

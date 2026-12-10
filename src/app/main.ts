@@ -243,6 +243,8 @@ function startAttractRun() {
         for (let i = 0; i < limit && s.status === 'playing' && !stop(s); i++) act(s, botIntent(s));
       };
       if (wantFloor > 1) ff((g) => g.floor >= wantFloor && !g.pendingBoons, 8000);
+      // On the boss floor, open on the Lich itself.
+      if (wantFloor >= FLOORS) ff((g) => g.enemies.some((e) => e.kind === 'lich' && e.awake && g.visible[e.y * g.w + e.x]), 3000);
       ff((g) => g.enemies.some((e) => e.hp > 0 && g.visible[e.y * g.w + e.x] && (e.awake || e.ai !== 'ambusher') && Math.abs(e.x - g.player.x) + Math.abs(e.y - g.player.y) <= 5), wantFloor ? 600 : 300);
       if (s.status === 'playing' || tries > 5) break;
       seed++;

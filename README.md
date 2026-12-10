@@ -1,18 +1,19 @@
 # Depths · procgen-balance-sim
 
+![Depths trailer: the bot playing attract mode](media/trailer.gif)
+
 [![CI](https://github.com/arifism1/procgen-balance-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/arifism1/procgen-balance-sim/actions/workflows/ci.yml)
 
-**Depths** is a turn-based roguelike for the browser: ten floors of torch-lit dungeon, one Lich at the bottom, no second chances. Underneath it is a measured engineering project. The map generator was picked by benchmarking three algorithms over 1,000 seeds, and the difficulty was tuned by letting a scripted bot play the real game thousands of times, then checking the result on seeds the tuner never saw.
+**Depths** is a turn-based roguelike for the browser: ten floors of torch-lit dungeon, one Lich at the bottom, no second chances. Underneath it is a measured engineering project. The map generator was picked by benchmarking three algorithms over 1,000 seeds. The difficulty was tuned by letting a scripted bot play the real game thousands of times, then checking the result on seeds the tuner never saw.
 
-**[Play Depths in the browser](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/index.html)**
-
-![Depths: a torch-lit room mid-fight, with HUD, minimap and message log](media/depths.png)
+**[Play Depths in the browser](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/)** · [game page](https://gamedev-portfolio-eight.vercel.app/games/procgen-balance-sim/)
 
 > **Key findings** (from [`results/summary.json`](results/summary.json))
-> _These numbers are from the previous benchmark run. They are refreshed from the final real-rules run after the code freeze._
-> - **Combat balance on held-out seeds:** median 5 · 18.6% wins. That is 18.6% [17.8%, 19.4%] wins over 10,000 runs on seeds 100,000–109,999, against median 9, 33.5% [32.6%, 34.4%] wins with the naive knobs.
-> - **Exit reachable from the start (naive corner placement):** BSP 100% · CA 65% · WFC 25%. Raw cellular automata produce a single region on only 24.1% [21.5%, 26.7%] of maps.
-> - **Two knobs were not enough:** 0 of 145 two-knob configs met median floor = 5 with a 15–25% win rate. Every two-knob config with median 5 won at most 5.8% of runs. Adding a floor-growth knob gave 5 feasible configs.
+> - **Balance on held-out seeds, for this bot playing the real rules:** median 5 · 19.1% wins, against a target of median floor 5 with 15–25% wins. With the shipped knobs (hp×2.15 dmg×1.475 floor-growth×1) the bot wins 19.1% [18.3%, 19.9%] of 10,000 runs on seeds 100,000–109,999. With the naive knobs it reaches median 10 and wins 100.0% [99.9%, 100.0%]. The claim is about the scripted bot in `src/game/bot.ts`, not about human players.
+> - **Exit reachable from start (naive corner placement):** BSP 100% · CA 65% · WFC 25%. Raw cellular automata produce a single region on only 24.1% [21.5%, 26.7%] of maps, which is why the game ships BSP.
+> - **The benchmark plays the game itself, not a model of it:** a tuned bot run costs 10.23 ms per core and lasts 879 turns on average. The 20,000 held-out runs took 54.8 s of wall time on Apple M2 with 6 worker threads.
+
+![Depths: a torch-lit room mid-fight, with HUD, minimap and message log](media/depths.png)
 
 ## Overview
 
@@ -105,7 +106,9 @@ Only the files the game uses are copied into `public/`, with Kenney's licence fi
 
 ## Play
 
-**[Play Depths](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/index.html)**. The original generator demo is at `lab.html`: one map per seed for each generator, with live metrics.
+- **[Play Depths](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/)** in the browser (keyboard, mouse, touch or gamepad).
+- **[Game page](https://gamedev-portfolio-eight.vercel.app/games/procgen-balance-sim/)** on the portfolio site, with the trailer and the engineering write-up.
+- The original generator demo is at `lab.html`: one map per seed for each generator, with live metrics.
 
 ## Tech
 
@@ -173,28 +176,26 @@ Every config in a stage uses the same seeds (common random numbers). The loss pe
 
 ## Decisions
 
-_The combat decisions and tables below come from the previous benchmark run, which used a simplified combat model. They are rewritten from the final real-rules run after the code freeze._
-
 ### Default generator for the demo
 
-- **Options:** BSP rooms, raw cellular automata, WFC tiled.
+- **Options:** BSP rooms, raw cellular automata (CA), WFC tiled.
 - **Numbers:** BSP has the highest share of maps where the exit is reachable from the start: 100.0% [100.0%, 100.0%] over 1000 seeds, versus Cellular automata (raw) 64.9% [62.0%, 67.9%] and WFC tiled 24.7% [22.0%, 27.5%]. Its median generation time is 0.01 ms (p95 0.02 ms).
-- **Choice:** BSP rooms.
-- **Why:** BSP is the only generator whose maps are always one region, because each split is joined by exactly one corridor. It is also the fastest. The trade-off is variety: corridors only join room centres, so the layouts are regular rooms and corridors with no side passages (0.0 [0.0, 0.0] dead-end cells per map).
+- **Choice:** BSP rooms. The demo and every floor of Depths use it.
+- **Why:** BSP is the only generator whose maps are always one region, because each split is joined by exactly one corridor. It is also the fastest. The trade-off is variety: corridors only join room centres, so layouts are regular rooms and corridors with no side passages (0.0 [0.0, 0.0] dead-end cells per map). The game adds its own texture with decor, chests and enemies.
 - **What a less experienced developer would get wrong:** picking the generator whose screenshot looks best. CA caves look the most organic on a hand-picked seed. Over 1,000 seeds, though, only 24.1% [21.5%, 26.7%] of raw CA maps are a single region.
 
 ### Ship raw cellular automata without a connectivity pass?
 
 - **Options:** ship raw CA; keep only the largest region with a flood fill; or dig tunnels between regions.
-- **Numbers:** Only 24.1% [21.5%, 26.7%] of raw CA maps are a single region. The largest region holds 95.1% [94.6%, 95.7%] of the floor, and the exit is reachable on 64.9% [62.0%, 67.9%] of maps.
+- **Numbers:** only 24.1% [21.5%, 26.7%] of raw CA maps are a single region. The largest region holds 95.1% [94.6%, 95.7%] of the floor, and the exit is reachable on 64.9% [62.0%, 67.9%] of maps.
 - **Choice:** No. CA needs a flood-fill or repair pass before it can ship.
-- **Why:** the largest region already holds almost all of the floor. Dropping the small islands, or placing start and exit inside the largest region, therefore costs little floor and makes every map winnable.
+- **Why:** the largest region already holds almost all of the floor. Dropping the small islands, or placing start and exit inside the largest region, costs little floor and makes every map winnable.
 - **What a less experienced developer would get wrong:** treating "95% of the floor is connected" as good enough. They place start and exit without checking that one can reach the other, and then ship unwinnable levels: the exit is reachable on only 64.9% [62.0%, 67.9%] of maps.
 
 ### WFC contradictions: restart instead of backtracking
 
 - **Options:** restart from scratch with the next random sub-seed, or implement backtracking.
-- **Numbers:** 0.021 [0.013, 0.030] restarts per map (max 1), and 0 of 1000 maps hit the retry limit. Median generation time is 1.89 ms (p95 1.98 ms). With naive corner placement, the exit is still unreachable on 75.3% of WFC maps.
+- **Numbers:** 0.021 [0.013, 0.030] restarts per map (max 1), and 0 of 1000 maps hit the retry limit. Median generation time is 1.89 ms (p95 1.99 ms). With naive corner placement, the exit is still unreachable on 75.3% of WFC maps.
 - **Choice:** restarting is enough for this tileset.
 - **Why:** contradictions are rare and cheap, so backtracking would add complexity without saving time. The real WFC problem is connectivity: only 2.2% [1.3%, 3.1%] of WFC maps are fully connected.
 - **What a less experienced developer would get wrong:** assuming WFC's edge-matching (socket) rules give a connected level. Those rules are local: they make every tile fit its neighbours and say nothing about whether the whole map connects. A global connectivity check, or a path constraint, is still needed.
@@ -202,21 +203,29 @@ _The combat decisions and tables below come from the previous benchmark run, whi
 ### Two knobs or three?
 
 - **Options:** tune only `hpMult` × `dmgMult`, or also scale how fast enemies grow per floor (`floorScale`).
-- **Numbers:** 0 of 145 two-knob configs (coarse grid + refinement, 2000 runs each) met median floor = 5 with a 15–25% win rate. With floor growth fixed, every config with median 5 had a win rate of at most 5.8%. Varying floor growth gave 5 feasible configs.
-- **Choice:** three knobs, adding a floor-growth scale.
-- **Why:** HP and damage multipliers move the whole difficulty curve up or down. The two targets constrain its *shape*: half of the runs must end by floor 5, yet 15–25% must survive all 10 floors. With the default growth rate, the runs that pass floor 5 mostly die before floor 10. Flattening the growth spreads deaths across the later floors.
-- **What a less experienced developer would get wrong:** forcing two knobs to hit both targets by widening the grid, or relaxing a target until something "passes". The tuner checks first whether two knobs can be feasible at all, and records it when they cannot.
+- **Numbers:** 4 of 73 two-knob configs (coarse grid + refinement, 1000 runs each) met median floor = 5 with a 15–25% win rate, so floor growth stays at its designed value.
+- **Choice:** two knobs (hpMult, dmgMult) were enough.
+- **Why:** on the real rules, the bot's results spread across floors. Loot, boons, level-ups and elites all add run-to-run variance, so some HP and damage multipliers give both the right median and the right win rate. The tuner only adds the floor-growth knob when no two-knob config is feasible. Keeping the designed difficulty curve means fewer moving parts to explain and retune.
+- **What a less experienced developer would get wrong:** either reaching for extra knobs before checking whether two are enough, or forcing two knobs to hit both targets by relaxing a target until something "passes". The tuner tests feasibility first and records the answer.
 
 ### Tuned combat multipliers
 
 - **Options:** the 5 best search-stage configs, re-run on tuning seeds 0–9,999.
-- **Numbers:** on held-out seeds 100,000–109,999, median floor 5 [5, 5] (55.3% of runs end by floor 5), win rate 18.6% [17.8%, 19.4%]. This meets the target, so the held-out seeds agree with the tuning seeds (median 5, 19.0% wins on 0–9,999). The naive knobs give median 9, 33.5% [32.6%, 34.4%] wins.
-- **Choice:** hp×2.563 dmg×0.75 floor-growth×0.75. The HP value comes from the local refinement step.
-- **Why:** this config had the lowest loss on the confirmation seeds and holds up on 10,000 fresh runs.
+- **Numbers:** for the scripted bot (src/game/bot.ts) playing the real rules, on held-out seeds 100,000–109,999: median floor 5 [5, 5] (60.5% of runs end by floor 5), win rate 19.1% [18.3%, 19.9%]. This meets the target, so the held-out seeds agree with the tuning seeds (median 5, 20.0% wins on 0–9,999). Naive knobs: median 10, 100.0% [99.9%, 100.0%] wins.
+- **Choice:** hp×2.15 dmg×1.475 floor-growth×1, shipped in the game as `SHIPPED_KNOBS`.
+- **Why:** this config had the lowest loss on the confirmation seeds and holds up on 10,000 fresh runs. With every multiplier at 1, the game is far too easy for the bot.
 - **What a less experienced developer would get wrong:**
   - Reporting the numbers from the seeds they tuned on. Grid search picks the config that got lucky on those seeds, so only held-out seeds give an honest number.
   - Using fresh random seeds for every config. Noise then decides between neighbouring configs, which common random numbers avoid.
-  - Accepting a median that sits right on the 50% line. Such a median flips to 4 or 6 on new seeds, so the loss penalises it.
+  - Forgetting to lock the rules. Any later change to the rules, content or bot would silently invalidate the measured balance. Here the `balance snapshot` test (`tests/balance-snapshot.test.ts`) fails CI if a single bot run changes.
+
+### Balance the real game, not a model of it
+
+- **Options:** tune an abstract combat model (the first version of this project did that), or play complete games of Depths with a bot.
+- **Numbers:** a tuned bot run costs 10.23 ms per core and lasts 879 turns on average. The 20,000 held-out runs took 54.8 s of wall time on Apple M2. Results are reassembled in seed order, so they do not depend on the worker count.
+- **Choice:** the bench plays complete games of Depths with the scripted bot in 6 worker threads.
+- **Why:** a model drifts from the game the moment the game gets a new rule (boons, elites, poison, chests, the Lich's phases). Playing the real engine keeps the claim about the shipped game. The engine is DOM-free and deterministic, and field of view is cached per cell, so complete games are cheap enough to run thousands of them.
+- **What a less experienced developer would get wrong:** balancing on a spreadsheet or a simplified simulator and assuming it transfers. Or making the game's logic depend on the renderer, which makes headless runs impossible.
 
 ## Results
 
@@ -226,27 +235,25 @@ All tables and charts are generated by `tools/summarize.mjs` from `results/raw/*
 
 | Generator | Largest-component share | Fully connected maps | Corner start→exit reachable | Dead-end cells / map | Start→exit path (cells) | Floor share | Gen ms median | Gen ms p95 | WFC retries / map | Failed maps |
 |---|---|---|---|---|---|---|---|---|---|---|
-| BSP rooms | 100.0% [100.0%, 100.0%] | 100.0% [100.0%, 100.0%] | 100.0% [100.0%, 100.0%] | 0.0 [0.0, 0.0] | 140.5 [139.3, 141.8] | 32.8% | 0.014 | 0.024 | – | 0 |
-| Cellular automata (raw) | 95.1% [94.6%, 95.7%] | 24.1% [21.5%, 26.7%] | 64.9% [62.0%, 67.9%] | 3.9 [3.8, 4.1] | 102.5 [101.6, 103.4] | 58.5% | 0.511 | 0.529 | – | 0 |
-| WFC tiled | 70.7% [69.4%, 71.9%] | 2.2% [1.3%, 3.1%] | 24.7% [22.0%, 27.5%] | 5.6 [5.4, 5.7] | 108.5 [106.5, 110.5] | 22.5% | 1.894 | 1.984 | 0.021 [0.013, 0.030] | 0 |
+| BSP rooms | 100.0% [100.0%, 100.0%] | 100.0% [100.0%, 100.0%] | 100.0% [100.0%, 100.0%] | 0.0 [0.0, 0.0] | 140.5 [139.3, 141.8] | 32.8% | 0.014 | 0.025 | – | 0 |
+| Cellular automata (raw) | 95.1% [94.6%, 95.7%] | 24.1% [21.5%, 26.7%] | 64.9% [62.0%, 67.9%] | 3.9 [3.8, 4.1] | 102.5 [101.6, 103.4] | 58.5% | 0.501 | 0.515 | – | 0 |
+| WFC tiled | 70.7% [69.4%, 71.9%] | 2.2% [1.3%, 3.1%] | 24.7% [22.0%, 27.5%] | 5.6 [5.4, 5.7] | 108.5 [106.5, 110.5] | 22.5% | 1.895 | 1.985 | 0.021 [0.013, 0.030] | 0 |
 
 ### Combat balance: target median floor 5 and win rate 15–25% (95% bootstrap CI, held-out seeds)
 
 | Config | Knobs | Seeds | Runs | Median floor | Mean floor | Win rate | Meets target |
 |---|---|---|---|---|---|---|---|
-| Before (naive) | hp×1 dmg×1 floor-growth×1 | 100,000–109,999 | 10000 | 9 [9, 9] | 8.32 [8.28, 8.36] | 33.5% [32.6%, 34.4%] | no |
-| After (tuned) | hp×2.563 dmg×0.75 floor-growth×0.75 | 100,000–109,999 | 10000 | 5 [5, 5] | 5.74 [5.68, 5.80] | 18.6% [17.8%, 19.4%] | yes |
-| Tuned, on tuning seeds | hp×2.563 dmg×0.75 floor-growth×0.75 | 0–9,999 | 10000 | 5 | 5.70 | 19.0% | yes |
+| Before (naive) | hp×1 dmg×1 floor-growth×1 | 100,000–109,999 | 10000 | 10 [10, 10] | 10.00 [10.00, 10.00] | 100.0% [99.9%, 100.0%] | no |
+| After (tuned) | hp×2.15 dmg×1.475 floor-growth×1 | 100,000–109,999 | 10000 | 5 [5, 5] | 5.47 [5.41, 5.53] | 19.1% [18.3%, 19.9%] | yes |
+| Tuned, on tuning seeds | hp×2.15 dmg×1.475 floor-growth×1 | 0–9,999 | 10000 | 5 | 5.56 | 20.0% | yes |
 
 ### Charts
 
 ![Where runs end: before vs after tuning](results/combat-before-after.svg)
 
-![Two-knob grid (floor growth fixed at 1)](results/tuning-two-knobs.svg)
-
-![Grid at the chosen floor growth (× 0.75)](results/tuning-chosen-slice.svg)
-
 ![Exit reachable from start (naive corner placement)](results/gen-reachable.svg)
+
+![Two-knob grid (floor growth fixed at 1)](results/tuning-two-knobs.svg)
 
 ![Share of floor in the largest connected region](results/gen-connectivity.svg)
 
@@ -263,12 +270,12 @@ You need Node 22.18 or newer, because the benchmarks run `.ts` files through Nod
 ```bash
 npm ci
 npm run typecheck          # tsc --noEmit
-npm test                   # vitest run
+npm test                   # vitest run, including the balance snapshot
 npm run dev                # game at http://localhost:5104 (generator lab at /lab.html)
 
 npm run build              # production build in dist/
 npx playwright install chromium
-npm run smoke              # Playwright: smoke + QA (runs to victory/death, blur pause, attract fps, boss clip, phone touch, gamepad)
+npm run smoke              # Playwright: smoke + QA (runs to victory/death, blur pause, attract fps, boss clip, phone touch, gamepad, keyboard menus)
 
 npm run bench:quick        # smoke-sized benchmarks, written to results/quick/ (git-ignored)
 ```
@@ -278,21 +285,20 @@ These are the full benchmarks behind `results/`, as run by the sprint's benchmar
 ```bash
 node bench/gen.ts --seeds 1-1000 --gens bsp,ca --out results/raw
 node bench/gen.ts --seeds 1-1000 --gens wfc --out results/raw
-node bench/combat.ts --stage tune --out results/raw      # real rules + bot, worker threads; search: seeds 0-999 per config; confirm: 0-9,999
+node bench/combat.ts --stage tune --out results/raw      # real rules + bot; search: seeds 0-999 per config; confirm: 0-9,999
 node bench/combat.ts --stage heldout --out results/raw   # held-out: 10,000 runs per config on seeds 100,000-109,999
 node tools/summarize.mjs                                 # results/summary.json, tables.md, *.svg
 ```
 
-Every raw file records the CPU model, `os.loadavg()`, the Node version and the git SHA. The combat files also record the bot policy and the worker count. All randomness is seeded, so the map metrics and combat outcomes reproduce exactly, whatever the number of workers (`--workers N`). Only the millisecond timings vary between machines.
+The combat bench (tune and held-out) runs the games in a pool of 6 worker threads by default (cores minus two, at most six; override with `--workers N`). Every raw file records the CPU model, `os.loadavg()`, the Node version and the git SHA. The combat files also record the bot policy and the worker count. All randomness is seeded, so the map metrics and combat outcomes reproduce exactly whatever the number of workers. Only the millisecond timings vary between machines.
 
 ## Limitations
 
-- **Reachability uses naive corner placement on purpose.** A real game would place start and exit inside the largest region, as the demo does, which hides the problem instead of measuring it. The path-length metric is a double-BFS approximation of the region's diameter, not an exact all-pairs value.
-- **Timing comes from one machine and one run per map.** Everything was timed on a single Apple M2 with one timed run per map. Other jobs were sometimes running during the benchmark; load averages are recorded in `results/raw/*.json`. BSP times are close to the resolution of `performance.now()`. Only the deterministic metrics are portable to other machines.
-- **The generators use hand-picked settings and were not tuned.** The settings are CA fill 0.45 with 5 smoothing steps, a BSP minimum leaf size of 9, and a small WFC tileset of 3×3 tiles. WFC therefore fills 63×48 cells and leaves the last column as wall. WFC contradictions were rare with this tileset, so the restart policy was never stress-tested.
-- **The balance numbers describe one bot, not people.** The tuner's targets hold for `src/game/bot.ts`, a fixed policy that never dodges telegraphed shots and picks boons from a fixed priority list. Human players will land elsewhere; the value is a reproducible, comparable difficulty measure between builds.
-- **The difficulty knobs are global multipliers.** Enemy HP and damage multipliers, plus a floor-growth scale kept in reserve, shape the outcome distribution. They do not tune individual enemies, item drop rates or boon strength.
-- **The engine rules were frozen before the final tuning run.** Any later rule change invalidates the shipped knobs until the bench is re-run.
-- **Generator choice was not cross-validated.** The generator comparison uses only seeds 1–1,000; nothing was tuned on them, so there is no held-out split for generators.
+- **The bot is not a human.** The balance numbers hold for `src/game/bot.ts`, a fixed policy that never dodges telegraphed shots (it ignores aim lines), picks boons from a fixed priority list and never backtracks for remembered loot. Human players will land elsewhere. The value is a reproducible difficulty measure that can be compared between builds.
+- **Reachability uses naive corner placement on purpose.** In the generator metric, start and exit are the floor cells nearest opposite corners. The game places them inside the largest region (the double-BFS farthest pair), which hides the problem instead of measuring it. Path length is a double-BFS approximation of the region's diameter, not an exact all-pairs value.
+- **One machine.** All timings come from a single Apple M2, with one timed run per map. The generator timings ran on an idle machine and load averages are recorded in `results/raw/*.json`. BSP times are close to the resolution of `performance.now()`. Only the deterministic metrics carry over to other machines.
+- **The combat results come from commit c3cc331.** The tune and held-out runs used the rules at that commit. Later commits changed only the UI and app layer, and the balance snapshot test (200 bot games with a golden hash, run in CI) proves the rules are unchanged, so the results hold for HEAD.
+- **The generators use hand-picked settings and were not tuned.** The settings are CA fill 0.45 with 5 smoothing steps, a BSP minimum leaf size of 9, and a small WFC tileset of 3×3 tiles. WFC therefore fills 63×48 cells and leaves the last column as wall.
+- **The difficulty knobs are global multipliers.** They do not tune individual enemies, item drop rates or boon strength.
 
 Built with Claude Code assistance.

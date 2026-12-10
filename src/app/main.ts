@@ -5,13 +5,15 @@ import { hashString } from '../game/rng.ts';
 import { analyzeMap, shortestPath, type MapMetrics, type Point } from '../analysis/metrics.ts';
 import { GameView } from './render.ts';
 import { Audio, Music, type Mood, type Sfx } from './audio.ts';
-import { loadHistory, loadSettings, pushHistory, saveSettings, type RunRecord, type Settings } from './store.ts';
+import { loadFame, loadHistory, loadSettings, pushFame, pushHistory, saveSettings, type RunRecord, type Settings } from './store.ts';
+import { ACHIEVEMENTS, checkAchievements, unlocked, type Achievement } from './achievements.ts';
+import { runScore, SCORE_RULE } from '../game/score.ts';
 
 /**
  * App shell: screens, input, HUD and audio around the engine. The engine never sees the DOM;
  * this file turns key presses, clicks and taps into intents and engine events into sound and animation.
  */
-type Screen = 'loading' | 'title' | 'game' | 'boons' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits';
+type Screen = 'loading' | 'title' | 'game' | 'boons' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits' | 'fame' | 'achievements';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('world');
@@ -52,7 +54,7 @@ async function boot() {
   await wait(250);
   if (ATTRACT) {
     document.body.classList.add('attract');
-    startRun(Math.floor(Math.random() * 1e9), 'new');
+    startAttractRun();
     setInterval(attractTick, 170);
     return;
   }
@@ -70,11 +72,15 @@ function todayKey() {
 }
 
 // ---------------- screens ----------------
-const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits', 'boons'];
-const SECTIONS = ['loading', 'title', 'boons', 'pause', 'recap', 'settings', 'history', 'howto', 'credits'];
+const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits', 'boons', 'fame', 'achievements'];
+const SECTIONS = ['loading', 'title', 'boons', 'pause', 'recap', 'settings', 'history', 'howto', 'credits', 'fame', 'achievements'];
 
+/** Music by depth: floors 1-3, 4-6, 7-9 each have their own mood; floor 10 is the boss theme. */
 function moodFor(): Mood {
-  if (screen === 'game' || screen === 'boons' || overlayReturn === 'game') return game && game.floor === FLOORS ? 'boss' : 'dungeon';
+  if (screen === 'game' || screen === 'boons' || overlayReturn === 'game') {
+    const f = game?.floor ?? 1;
+    return f >= FLOORS ? 'boss' : f >= 7 ? 'abyss' : f >= 4 ? 'deep' : 'dungeon';
+  }
   return 'title';
 }
 
@@ -90,6 +96,8 @@ function show(next: Screen) {
   if (next !== 'loading') music.play(moodFor());
   if (next === 'settings') buildSettings();
   if (next === 'history') buildHistory();
+  if (next === 'fame') buildFame();
+  if (next === 'achievements') buildAchievements();
   hideTooltip();
   const first = document.querySelector<HTMLButtonElement>(`#${next} .menu button, #${next} .boon-card`);
   if (first && next !== 'game') first.focus({ preventScroll: true });
@@ -146,12 +154,15 @@ function endRun() {
   const rec: RunRecord = {
     date: new Date().toISOString(), seed: s.seed, mode, won: s.status === 'won', floor: s.floor, turns: s.turn,
     kills: s.kills, level: s.player.level, killedBy: s.killedBy, gold: s.gold, boons: s.boons.length, damage: s.stats.damageDealt,
+    score: runScore(s),
   };
-  if (!ATTRACT) pushHistory(rec);
+  const rank = ATTRACT ? 0 : pushFame(rec);
+  if (!ATTRACT) { pushHistory(rec); announce(checkAchievements(s, [], { daily: mode === 'daily', ended: true })); }
   renderBest();
   setTimeout(() => {
     $('recap-title').textContent = rec.won ? 'VICTORY' : 'You died';
     $('recap-title').className = rec.won ? 'won' : 'dead';
+    $('recap-score').innerHTML = `Score ${rec.score}${rank ? ` · #${rank} in the hall of fame` : ''}<small>${SCORE_RULE}</small>`;
     $('recap-sub').textContent = rec.won ? `The Lich is dust after ${s.turn} turns. The depths are yours.` : `Killed by ${s.killedBy ?? 'the dark'} on floor ${s.floor}.`;
     const rows: [string, string][] = [
       ['Floor reached', `${s.floor} / ${FLOORS}`], ['Turns', String(s.turn)], ['Kills', `${s.kills} (${s.stats.elites} elite)`], ['Level', String(s.player.level)],
@@ -185,6 +196,7 @@ function confetti() {
 }
 
 function renderBest() {
+  $('ach-count').textContent = `${Object.keys(unlocked()).length}/${ACHIEVEMENTS.length}`;
   const h = loadHistory();
   if (!h.length) { $('best-line').textContent = 'No runs yet. The stairs are waiting.'; return; }
   const b = bests(h);
@@ -214,10 +226,45 @@ function stopBackdrop() {
   view.zoom = settings.zoom;
 }
 
+/**
+ * Trailer mode (?attract=1): the bot plays full screen. Each run is fast-forwarded headlessly
+ * until a fight is about to start in view, so footage opens on action. ?floor=10 fast-forwards a
+ * run the bot wins (seed from ?seed=, default 7) to the boss floor.
+ */
+function startAttractRun() {
+  const wantFloor = Number(params.get('floor') ?? 0);
+  const seedParam = params.get('seed');
+  void transition(() => {
+    let s: GameState;
+    let seed = seedParam ? Number(seedParam) : wantFloor ? 7 : Math.floor(Math.random() * 1e9);
+    for (let tries = 0; ; tries++) {
+      s = newRun(seed);
+      const ff = (stop: (g: GameState) => boolean, limit: number) => {
+        for (let i = 0; i < limit && s.status === 'playing' && !stop(s); i++) act(s, botIntent(s));
+      };
+      if (wantFloor > 1) ff((g) => g.floor >= wantFloor && !g.pendingBoons, 8000);
+      ff((g) => g.enemies.some((e) => e.hp > 0 && g.visible[e.y * g.w + e.x] && (e.awake || e.ai !== 'ambusher') && Math.abs(e.x - g.player.x) + Math.abs(e.y - g.player.y) <= 5), wantFloor ? 600 : 300);
+      if (s.status === 'playing' || tries > 5) break;
+      seed++;
+    }
+    mode = 'new';
+    stopBackdrop();
+    game = s;
+    metrics = null;
+    walk = null;
+    view.backdrop = false;
+    view.setState(game);
+    view.zoom = settings.zoom;
+    show('game');
+    refreshHud();
+    floorBanner();
+  });
+}
+
 function attractTick() {
   if (!game) return;
   if (game.status !== 'playing') {
-    if (screen === 'recap' && performance.now() - lastInput > 4000) { lastInput = performance.now(); startRun(Math.floor(Math.random() * 1e9), 'new'); }
+    if (screen === 'recap' && performance.now() - lastInput > 4000) { lastInput = performance.now(); startAttractRun(); }
     return;
   }
   if (screen !== 'game') return;
@@ -251,6 +298,7 @@ function handleEvents(ev: GameEvent[]) {
     metrics = null;
     walk = null;
     audio.play('descend');
+    audio.play('stinger', { vol: 0.8 });
     music.play(moodFor());
     refreshHud();
     if (s.pendingBoons && !ATTRACT) setTimeout(() => openBoons(), 380);
@@ -261,7 +309,7 @@ function handleEvents(ev: GameEvent[]) {
   const play = (n: Sfx, o?: { vol?: number; rate?: number }) => audio.play(n, o);
   for (const e of ev) {
     switch (e.t) {
-      case 'move': if (e.id === s.player.id) play('step'); break;
+      case 'move': if (e.id === s.player.id) play('step', { rate: 0.8 + Math.random() * 0.4 }); break;
       case 'hit': play(e.dst === s.player.id ? 'hurt' : e.crit ? 'crit' : 'hit'); break;
       case 'die': play('kill'); break;
       case 'pickup': play(ITEMS[e.kind].type === 'scroll' ? 'scroll' : 'pickup'); break;
@@ -274,8 +322,8 @@ function handleEvents(ev: GameEvent[]) {
       case 'summon': play('summon'); break;
       case 'phase': play('death', { vol: 0.6 }); banner('ENRAGED', 'the Lich tears at the dark'); break;
       case 'teleport': play('scroll'); break;
-      case 'gold': play('pickup', { rate: 1.2 }); break;
-      case 'chest': play(e.mimic ? 'notice' : 'descend', { rate: 1.3 }); break;
+      case 'gold': play('coins'); break;
+      case 'chest': play('chest'); if (e.mimic) play('mimic'); break;
       case 'poison': play('hurt', { vol: 0.4 }); break;
       case 'reveal': case 'blink': play('scroll'); break;
       case 'blocked': play('blocked'); break;
@@ -283,7 +331,7 @@ function handleEvents(ev: GameEvent[]) {
       case 'won': break;
     }
   }
-  if (!ATTRACT) contextualHints(ev);
+  if (!ATTRACT) { contextualHints(ev); announce(checkAchievements(s, ev, { daily: mode === 'daily', ended: false })); }
   const p = s.player;
   const onStairs = !!s.stairs && p.x === s.stairs.x && p.y === s.stairs.y;
   $('prompt').textContent = onStairs ? 'Space · descend the stairs' : '';
@@ -296,7 +344,7 @@ function openBoons() {
   if (!s || !s.pendingBoons) return;
   $('boon-cards').innerHTML = s.pendingBoons.map((b, i) => {
     const d = BOONS[b];
-    return `<button class="boon-card" data-boon="${i}">${spriteDiv(d.sprite, 'sprite', 48)}<b>${d.name}</b><span>${d.desc}</span><kbd>${i + 1}</kbd></button>`;
+    return `<button class="boon-card" data-boon="${i}">${spriteDiv(d.sprite)}<b>${d.name}</b><span>${d.desc}</span><kbd>${i + 1}</kbd></button>`;
   }).join('');
   audio.play('levelup', { vol: 0.6 });
   show('boons');
@@ -346,7 +394,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (screen === 'pause') { audio.play('uiBack'); show('game'); }
-    else if (['settings', 'history', 'howto', 'credits'].includes(screen)) back();
+    else if (['settings', 'history', 'howto', 'credits', 'fame', 'achievements'].includes(screen)) back();
     return;
   }
   if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.id === 'custom-seed') menuAction('custom');
@@ -473,6 +521,7 @@ function menuAction(a: string) {
     case 'retry': if (game) startRun(game.seed, mode); break;
     case 'title': void transition(() => { game = null; startBackdrop(); show('title'); }); break;
     case 'resume': show('game'); break;
+    case 'pause': if (screen === 'game') show('pause'); break;
     case 'abandon':
       if (game && game.status === 'playing') { game.status = 'dead'; game.killedBy = 'giving up'; endRun(); }
       break;
@@ -488,9 +537,8 @@ function menuAction(a: string) {
 }
 
 // ---------------- HUD ----------------
-function spriteDiv(sprite: number, cls = 'sprite', size = 32) {
-  const scale = cls.includes('sm') ? 24 : size;
-  return `<div class="${cls}" style="background-position:-${(sprite % 12) * scale}px -${Math.floor(sprite / 12) * scale}px"></div>`;
+function spriteDiv(sprite: number, cls = 'sprite') {
+  return `<div class="${cls}" style="--sx:${sprite % 12};--sy:${Math.floor(sprite / 12)}"></div>`;
 }
 
 function refreshHud() {
@@ -592,14 +640,50 @@ function buildHistory() {
   const b = bests(h);
   $('history-list').innerHTML = h.length
     ? `<div class="bests"><span class="badge">best floor ${b.floor}</span><span class="badge">wins ${b.wins}</span><span class="badge">best gold ${b.gold}</span>${b.fastestWin !== null ? `<span class="badge">fastest win ${b.fastestWin} turns</span>` : ''}</div>`
-      + `<table class="hist"><tr><th>date</th><th>seed</th><th>mode</th><th>result</th><th>floor</th><th>lvl</th><th>turns</th><th>kills</th><th>gold</th></tr>${h.map((r) =>
-        `<tr><td>${r.date.slice(0, 10)}</td><td>${r.seed}</td><td>${r.mode}</td><td class="${r.won ? 'win' : 'loss'}">${r.won ? 'won' : `died: ${r.killedBy ?? '?'}`}</td><td>${r.floor}</td><td>${r.level}</td><td>${r.turns}</td><td>${r.kills}</td><td>${r.gold ?? 0}</td></tr>`).join('')}</table>`
+      + `<table class="hist"><tr><th>date</th><th>seed</th><th>mode</th><th>result</th><th>floor</th><th>lvl</th><th>turns</th><th>kills</th><th>gold</th><th>score</th></tr>${h.map((r) =>
+        `<tr><td>${r.date.slice(0, 10)}</td><td>${r.seed}</td><td>${r.mode}</td><td class="${r.won ? 'win' : 'loss'}">${r.won ? 'won' : `died: ${r.killedBy ?? '?'}`}</td><td>${r.floor}</td><td>${r.level}</td><td>${r.turns}</td><td>${r.kills}</td><td>${r.gold ?? 0}</td><td>${r.score ?? ''}</td></tr>`).join('')}</table>`
     : '<p class="muted">No runs yet.</p>';
+}
+
+function buildFame() {
+  const f = loadFame();
+  $('score-rule').textContent = `score = ${SCORE_RULE}`;
+  $('fame-list').innerHTML = f.length
+    ? `<table class="hist"><tr><th>#</th><th>score</th><th>result</th><th>floor</th><th>kills</th><th>gold</th><th>seed</th><th>date</th></tr>${f.map((r, i) =>
+      `<tr><td>${i + 1}</td><td><b>${r.score ?? 0}</b></td><td class="${r.won ? 'win' : 'loss'}">${r.won ? 'won' : `died: ${r.killedBy ?? '?'}`}</td><td>${r.floor}</td><td>${r.kills}</td><td>${r.gold ?? 0}</td><td>${r.seed}</td><td>${r.date.slice(0, 10)}</td></tr>`).join('')}</table>`
+    : '<p class="muted">No scores yet. Go down there.</p>';
+}
+
+function buildAchievements() {
+  const have = unlocked();
+  $('ach-list').innerHTML = ACHIEVEMENTS.map((a) => `<div class="ach ${have[a.id] ? '' : 'locked'}">${spriteDiv(a.sprite)}<div><b>${a.name}</b><span>${a.desc}${have[a.id] ? ` · ${have[a.id].slice(0, 10)}` : ''}</span></div></div>`).join('');
+}
+
+const achQueue: Achievement[] = [];
+let achShowing = false;
+/** Queue unlock toasts so several unlocks in one turn show one after another. */
+function announce(list: Achievement[]) {
+  achQueue.push(...list);
+  if (achShowing || !achQueue.length) return;
+  achShowing = true;
+  const a = achQueue.shift()!;
+  const t = $('toast');
+  t.classList.add('ach');
+  t.innerHTML = `${spriteDiv(a.sprite)}<div>Achievement: ${a.name}<small>${a.desc}</small></div>`;
+  t.classList.add('on');
+  audio.play('achievement');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    t.classList.remove('on');
+    setTimeout(() => { t.classList.remove('ach'); achShowing = false; announce([]); }, 300);
+  }, 2600);
+  renderBest();
 }
 
 let toastTimer = 0;
 function toast(msg: string) {
   const t = $('toast');
+  if (achShowing) return;
   t.textContent = msg;
   t.classList.add('on');
   clearTimeout(toastTimer);

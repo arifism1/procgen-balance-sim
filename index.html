@@ -28,6 +28,7 @@
         <div class="hotbar" id="hotbar"></div>
       </div>
       <div id="prompt" class="prompt"></div>
+      <button class="pause-btn" data-action="pause" aria-label="Pause">❚❚</button>
       <div id="banner" class="banner"><b id="banner-title"></b><small id="banner-sub"></small></div>
       <div id="hint" class="hint"></div>
       <div id="bossbar" class="bossbar hidden"><b>THE LICH</b><div class="track"><div id="boss-fill"></div></div></div>
@@ -54,6 +55,8 @@
             <input id="custom-seed" placeholder="custom seed" maxlength="24" autocomplete="off" />
             <button data-action="custom">Go</button>
           </div>
+          <button data-action="fame">Hall of fame</button>
+          <button data-action="achievements">Achievements <small id="ach-count"></small></button>
           <button data-action="history">Run history</button>
           <button data-action="settings">Settings</button>
           <button data-action="howto">How to play</button>
@@ -87,6 +90,7 @@
       <div class="panel recap">
         <h2 id="recap-title"></h2>
         <p id="recap-sub" class="muted"></p>
+        <p id="recap-score" class="score-line"></p>
         <dl id="recap-stats" class="stats"></dl>
         <div id="recap-bests" class="bests"></div>
         <div class="seed-share">
@@ -140,6 +144,23 @@
       </div>
     </section>
 
+    <section id="fame" class="screen overlay">
+      <div class="panel wide">
+        <h2>Hall of fame</h2>
+        <p class="muted mono" id="score-rule"></p>
+        <div id="fame-list"></div>
+        <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
+    <section id="achievements" class="screen overlay">
+      <div class="panel wide">
+        <h2>Achievements</h2>
+        <div id="ach-list" class="ach-grid"></div>
+        <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
     <section id="credits" class="screen overlay">
       <div class="panel wide">
         <h2>Credits</h2>
@@ -147,7 +168,7 @@
           <li><b>Tiny Dungeon</b> by Kenney (kenney.nl), CC0 1.0 · <a href="https://opengameart.org/content/tiny-dungeon" target="_blank" rel="noopener">opengameart.org/content/tiny-dungeon</a></li>
           <li><b>50 RPG sound effects</b> by Kenney, CC0 1.0 · <a href="https://opengameart.org/content/50-rpg-sound-effects" target="_blank" rel="noopener">opengameart.org/content/50-rpg-sound-effects</a></li>
           <li><b>Interface Sounds</b> by Kenney, CC0 1.0 · <a href="https://opengameart.org/content/interface-sounds" target="_blank" rel="noopener">opengameart.org/content/interface-sounds</a></li>
-          <li>Code, synthesized sounds, map generators and balance tuning: original work for this project.</li>
+          <li>Music and some sound effects are synthesized in code at runtime (original). Code, map generators and balance tuning: original work for this project.</li>
         </ul>
         <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
       </div>
@@ -155,6 +176,7 @@
 
     <div id="fade" class="fade"></div>
     <div id="toast" class="toast"></div>
+    <div class="rotate-hint">Rotate your device for the best view ⟳</div>
     <script type="module" src="./src/app/main.ts"></script>
   </body>
 </html>

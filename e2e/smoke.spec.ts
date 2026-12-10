@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
+import './api.ts';
 
-type Api = { frame: number; screen: string; state: { floor: number; turn: number; status: string } | null; autoplay: (n: number) => void };
-declare global { interface Window { __game: Api } }
 
 test('game boots to the title, starts a run and plays without page errors', async ({ page }) => {
   const errors: string[] = [];

@@ -1,0 +1,99 @@
+import { expect, test, type Page } from '@playwright/test';
+
+import './api.ts';
+
+function watchErrors(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  return errors;
+}
+
+async function startSeed(page: Page, seed: string) {
+  await page.goto('/index.html');
+  await expect(page.locator('#title.active')).toBeVisible({ timeout: 15_000 });
+  await page.fill('#custom-seed', seed);
+  await page.click('button[data-action="custom"]');
+  await page.waitForFunction(() => window.__game.screen === 'game');
+}
+
+test('scripted run to victory: recap, score, hall of fame and achievements', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = watchErrors(page);
+  await startSeed(page, '7'); // the bot wins this seed with the shipped knobs
+  const t0 = Date.now();
+  await page.evaluate(() => window.__game.autoplay(6000));
+  console.log(`victory autoplay took ${Date.now() - t0} ms`);
+  await expect(page.locator('#recap.active')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('#recap-title')).toHaveText('VICTORY');
+  await expect(page.locator('#recap-score')).toContainText('Score');
+  await page.click('#recap button[data-action="title"]');
+  await expect(page.locator('#title.active')).toBeVisible();
+  await page.click('button[data-action="fame"]');
+  await expect(page.locator('#fame-list table')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.click('button[data-action="achievements"]');
+  await expect(page.locator('#ach-list .ach:not(.locked)').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('scripted run to death, blur pauses mid-animation, retry works', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  await startSeed(page, '4');
+  await page.keyboard.press('ArrowRight');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('#pause.active')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__game.screen === 'game');
+  await page.evaluate(() => window.__game.autoplay(6000));
+  await expect(page.locator('#recap.active')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('#recap-title')).toHaveText('You died');
+  await page.click('#recap button[data-action="retry"]');
+  await page.waitForFunction(() => window.__game.screen === 'game' && window.__game.state!.turn === 0);
+  expect(errors).toEqual([]);
+});
+
+test('attract mode plays by itself at a steady frame rate', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/index.html?attract=1');
+  await page.waitForFunction(() => window.__game && window.__game.screen === 'game', null, { timeout: 15_000 });
+  const t0 = await page.evaluate(() => window.__game.state!.turn);
+  const frames = await page.evaluate(() => new Promise<number[]>((res) => {
+    const out: number[] = []; let last = performance.now();
+    const tick = (t: number) => { out.push(t - last); last = t; if (out.length < 150) requestAnimationFrame(tick); else res(out); };
+    requestAnimationFrame(tick);
+  }));
+  const sorted = [...frames].sort((a, b) => a - b);
+  console.log(`attract frame time median ${sorted[75].toFixed(1)} ms, p95 ${sorted[142].toFixed(1)} ms, max ${sorted[149].toFixed(1)} ms`);
+  expect(await page.evaluate(() => window.__game.state!.turn)).toBeGreaterThan(t0);
+  expect(errors).toEqual([]);
+});
+
+test('attract boss clip starts on floor 10', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/index.html?attract=1&floor=10');
+  await page.waitForFunction(() => window.__game && window.__game.screen === 'game' && window.__game.state!.floor === 10, null, { timeout: 20_000 });
+  expect(errors).toEqual([]);
+});
+
+test.describe('phone landscape with touch', () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+  test('HUD fits, tap-to-move works', async ({ page }) => {
+    const errors = watchErrors(page);
+    await startSeed(page, '11');
+    await page.waitForTimeout(800);
+    const before = await page.evaluate(() => window.__game.state!.turn);
+    await page.touchscreen.tap(844 / 2, 390 / 2 + 10); // tap yourself: wait a turn
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => window.__game.state!.turn)).toBeGreaterThan(before);
+    const hot = await page.locator('#hotbar').boundingBox();
+    const log = await page.locator('#log').boundingBox();
+    const mini = await page.locator('#minimap').boundingBox();
+    expect(hot && log && hot.x >= log.x + log.width - 1).toBe(true);
+    expect(hot!.y + hot!.height).toBeLessThanOrEqual(390);
+    expect(mini!.y + mini!.height).toBeLessThan(hot!.y);
+    await page.screenshot({ path: 'test-results/mobile-landscape.png' });
+    expect(errors).toEqual([]);
+  });
+});

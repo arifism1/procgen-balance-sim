@@ -5,7 +5,8 @@
  */
 export type Sfx =
   | 'step' | 'hit' | 'crit' | 'hurt' | 'kill' | 'pickup' | 'equip' | 'potion' | 'scroll' | 'levelup'
-  | 'descend' | 'notice' | 'shot' | 'bolt' | 'blocked' | 'ui' | 'uiBack' | 'death' | 'win' | 'summon';
+  | 'descend' | 'notice' | 'shot' | 'bolt' | 'blocked' | 'ui' | 'uiBack' | 'death' | 'win' | 'summon'
+  | 'chest' | 'mimic' | 'stinger' | 'achievement' | 'coins';
 
 const FILES: Record<string, string[]> = {
   step: ['footstep00', 'footstep01', 'footstep02', 'footstep03'],
@@ -25,9 +26,12 @@ const FILES: Record<string, string[]> = {
   death: ['error_004'],
   win: ['maximize_006'],
   summon: ['creak1'],
+  chest: ['metalLatch'],
+  coins: ['handleCoins', 'handleCoins2'],
+  achievement: ['confirmation_002'],
 };
 
-const VOLUME: Partial<Record<Sfx, number>> = { step: 0.35, blocked: 0.4, ui: 0.6, uiBack: 0.6, kill: 0.8, notice: 0.5 };
+const VOLUME: Partial<Record<Sfx, number>> = { step: 0.3, coins: 0.7, blocked: 0.4, ui: 0.6, uiBack: 0.6, kill: 0.8, notice: 0.5 };
 
 export class Audio {
   ctx: AudioContext | null = null;
@@ -126,6 +130,8 @@ export class Audio {
       return;
     }
     const tones: Partial<Record<Sfx, [number, number, OscillatorType, number?][]>> = {
+      mimic: [[90, 0.35, 'sawtooth', 45], [70, 0.4, 'square', 40]],
+      stinger: [[392, 0.14, 'triangle'], [311, 0.14, 'triangle'], [262, 0.14, 'triangle'], [196, 0.5, 'triangle', 98]],
       death: [[220, 0.25, 'sawtooth', 110], [165, 0.45, 'sawtooth', 70]],
       win: [[523, 0.12, 'triangle'], [659, 0.12, 'triangle'], [784, 0.3, 'triangle']],
       levelup: [[440, 0.08, 'square'], [660, 0.12, 'square']],
@@ -157,10 +163,12 @@ export class Audio {
  * Procedural music: a filtered drone, a slow minor pad and sparse plucked notes, scheduled
  * a little ahead on the audio clock. Moods crossfade (title, dungeon, boss).
  */
-export type Mood = 'title' | 'dungeon' | 'boss' | 'silent';
+export type Mood = 'title' | 'dungeon' | 'deep' | 'abyss' | 'boss' | 'silent';
 const SCALES: Record<Exclude<Mood, 'silent'>, { root: number; notes: number[]; tempo: number; bright: number }> = {
   title: { root: 110, notes: [0, 3, 5, 7, 10, 12, 15], tempo: 0.9, bright: 900 },
   dungeon: { root: 98, notes: [0, 2, 3, 7, 8, 12, 14], tempo: 0.75, bright: 700 },
+  deep: { root: 87.3, notes: [0, 3, 5, 6, 10, 12, 15], tempo: 0.65, bright: 560 },
+  abyss: { root: 73.4, notes: [0, 1, 5, 7, 8, 12, 13], tempo: 0.55, bright: 450 },
   boss: { root: 82.4, notes: [0, 1, 4, 6, 7, 12, 13], tempo: 1.4, bright: 1300 },
 };
 
@@ -205,6 +213,23 @@ export class Music {
     }
     lp.connect(dg).connect(bus);
     this.voices.push(lfo);
+    if (mood !== 'title') {
+      // Ambient bed: looping filtered noise, like air moving through the halls.
+      const len = ctx.sampleRate * 4;
+      const nb = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = nb.getChannelData(0);
+      let v = 0;
+      for (let i = 0; i < len; i++) { v = v * 0.98 + (Math.random() * 2 - 1) * 0.02; data[i] = v * 6; }
+      const src = ctx.createBufferSource();
+      src.buffer = nb; src.loop = true;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 380; bp.Q.value = 0.8;
+      const wl = ctx.createOscillator(); const wg = ctx.createGain();
+      wl.frequency.value = 0.05; wg.gain.value = 160; wl.connect(wg).connect(bp.frequency); wl.start();
+      const ng = ctx.createGain(); ng.gain.value = 0.22;
+      src.connect(bp).connect(ng).connect(bus);
+      src.start();
+      this.beds.push(src, wl);
+    }
     this.nextNote = ctx.currentTime + 0.3;
     this.step = 0;
     const tick = () => {
@@ -216,10 +241,12 @@ export class Music {
     };
     this.timer = window.setInterval(tick, 120);
     const oldVoices = this.voices.splice(0, this.voices.length - 3);
-    setTimeout(() => oldVoices.forEach((v) => { try { v.stop(); } catch { /* already stopped */ } }), 3000);
+    const oldBeds = this.beds.splice(0, this.beds.length - (mood !== 'title' ? 2 : 0));
+    setTimeout(() => [...oldVoices, ...oldBeds].forEach((v) => { try { v.stop(); } catch { /* already stopped */ } }), 3000);
   }
 
   private voices: OscillatorNode[] = [];
+  private beds: AudioScheduledSourceNode[] = [];
   pending: Mood | null = null;
 
   /** Call after the AudioContext exists (first input) to start any mood requested earlier. */

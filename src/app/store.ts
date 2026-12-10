@@ -21,6 +21,7 @@ export interface RunRecord {
   gold?: number;
   boons?: number;
   damage?: number;
+  score?: number;
 }
 
 const DEFAULTS: Settings = { master: 0.8, sfx: 0.9, music: 0.5, shake: true, zoom: 3, overlay: false };
@@ -43,4 +44,17 @@ export function loadHistory(): RunRecord[] {
 export function pushHistory(r: RunRecord) {
   const h = [r, ...loadHistory()].slice(0, 30);
   try { localStorage.setItem(KEY_HISTORY, JSON.stringify(h)); } catch { /* ignore */ }
+}
+
+const KEY_FAME = 'depths.halloffame.v1';
+/** Local top-10 runs by score. */
+export function loadFame(): RunRecord[] {
+  try { return JSON.parse(localStorage.getItem(KEY_FAME) ?? '[]') as RunRecord[]; } catch { return []; }
+}
+/** Adds a run; returns its rank (1-based) if it made the top 10, else 0. */
+export function pushFame(r: RunRecord): number {
+  const list = [...loadFame(), r].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 10);
+  try { localStorage.setItem(KEY_FAME, JSON.stringify(list)); } catch { /* ignore */ }
+  const i = list.indexOf(r);
+  return i >= 0 ? i + 1 : 0;
 }

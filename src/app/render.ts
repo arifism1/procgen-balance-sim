@@ -51,6 +51,7 @@ export class GameView {
   private shake = 0;
   private hurtFlash = -1e9;
   private poisonFlash = -1e9;
+  private levelFlash = -1e9;
   private white: HTMLCanvasElement;
   light: HTMLCanvasElement;
   private floorFlash = -1e9;
@@ -121,6 +122,7 @@ export class GameView {
         case 'move': {
           const d = this.d(e.id, e.fromX, e.fromY);
           d.fromX = d.x; d.fromY = d.y; d.toX = e.x; d.toY = e.y; d.t0 = now; d.dur = e.id === s.player.id ? 110 : 140;
+          if (e.id === s.player.id) this.dust(e.fromX + 0.5, e.fromY + 0.92);
           break;
         }
         case 'bump': {
@@ -175,6 +177,7 @@ export class GameView {
           break;
         case 'levelup': {
           const p = s.player;
+          this.levelFlash = now;
           this.float(p.x + 0.5, p.y - 0.3, 'LEVEL UP', '#7fb7ff', true);
           this.burst(p.x + 0.5, p.y + 0.5, '#7fb7ff', 24);
           break;
@@ -246,6 +249,13 @@ export class GameView {
     }
   }
 
+  /** A few specks of floor dust kicked up behind a footstep. */
+  private dust(x: number, y: number) {
+    for (let i = 0; i < 4; i++) {
+      this.particles.push({ x: x + (Math.random() - 0.5) * 0.4, y, vx: (Math.random() - 0.5) * 0.6, vy: -0.2 - Math.random() * 0.3, life: 0, max: 0.3 + Math.random() * 0.2, color: 'rgba(214,180,140,0.7)', size: 2, drag: 4, grow: 3 });
+    }
+  }
+
   /** Soft grey smoke puff (deaths, chests). */
   private puff(x: number, y: number, n: number) {
     for (let i = 0; i < n; i++) {
@@ -307,57 +317,25 @@ export class GameView {
     const ox = W / 2 - this.cam.x * ts + shx, oy = H / 2 - this.cam.y * ts + shy;
     this.screenOrigin = { ox, oy, ts, dpr };
     const toScreen = (x: number, y: number) => [ox + x * ts, oy + y * ts] as const;
-    const isF = (x: number, y: number) => x >= 0 && y >= 0 && x < s.w && y < s.h && s.grid[y * s.w + x] === FLOOR;
     const seen = (i: number) => all || s.explored[i] === 1;
     const lit = (i: number) => all || s.visible[i] === 1;
 
     const x0 = Math.max(0, Math.floor(-ox / ts) - 1), x1 = Math.min(s.w - 1, Math.ceil((W - ox) / ts) + 1);
     const y0 = Math.max(0, Math.floor(-oy / ts) - 1), y1 = Math.min(s.h - 1, Math.ceil((H - oy) / ts) + 1);
-    const torches: { x: number; y: number }[] = [];
-    const salt = s.floor * 7919 + s.seed;
 
-    // ---- tiles ----
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const i = y * s.w + x;
-        if (!seen(i)) continue;
-        const [sx, sy] = toScreen(x, y);
-        const hsh = hash(x, y, salt);
-        if (s.grid[i] === FLOOR) {
-          const v = hsh % 100 < 4 ? SPRITES.floorRare[hsh % SPRITES.floorRare.length] : SPRITES.floor[hsh % SPRITES.floor.length];
-          this.sprite(v, sx, sy, ts);
-          // Contact shadow under a wall face.
-          if (!isF(x, y - 1)) {
-            const g = ctx.createLinearGradient(0, sy, 0, sy + ts * 0.45);
-            g.addColorStop(0, 'rgba(10,6,14,0.45)'); g.addColorStop(1, 'rgba(10,6,14,0)');
-            ctx.fillStyle = g; ctx.fillRect(Math.round(sx), Math.round(sy), Math.ceil(ts), Math.ceil(ts * 0.45));
-          }
-          // Knock the sand down a notch so torchlight, not the tileset, sets the mood.
-          ctx.fillStyle = 'rgba(36,22,40,0.34)';
-          ctx.fillRect(Math.round(sx), Math.round(sy), Math.ceil(ts), Math.ceil(ts));
-          if (s.stairs && s.stairs.x === x && s.stairs.y === y) this.sprite(SPRITES.stairs, sx, sy, ts);
-          if (s.decor[i] >= 0) this.sprite(s.decor[i], sx, sy, ts);
-        } else if (isF(x, y + 1)) {
-          // Wall face (front): brick, with the odd banner or torch.
-          this.sprite(hsh % 9 === 0 ? SPRITES.wallFaceAlt[hsh % 2] : SPRITES.wallFace, sx, sy, ts);
-          if (hsh % 13 === 5) this.sprite(SPRITES.banner, sx, sy, ts);
-          else if (hsh % 7 === 2) torches.push({ x, y });
-        } else {
-          // Wall top: dark cap with a lit rim where it meets the floor.
-          const near = isF(x - 1, y) || isF(x + 1, y) || isF(x, y - 1) || isF(x - 1, y + 1) || isF(x + 1, y + 1) || isF(x - 1, y - 1) || isF(x + 1, y - 1);
-          if (!near) continue;
-          ctx.fillStyle = '#211c2b';
-          ctx.fillRect(Math.round(sx), Math.round(sy), Math.ceil(ts), Math.ceil(ts));
-          ctx.fillStyle = '#3b3349';
-          const e = Math.max(2, ts * 0.08);
-          if (isF(x - 1, y)) ctx.fillRect(Math.round(sx), Math.round(sy), e, Math.ceil(ts));
-          if (isF(x + 1, y)) ctx.fillRect(Math.round(sx + ts - e), Math.round(sy), e, Math.ceil(ts));
-          if (isF(x, y - 1)) ctx.fillRect(Math.round(sx), Math.round(sy), Math.ceil(ts), e);
-        }
-        if (!lit(i)) {
-          // Remembered, not in sight: cool, dim memory.
-          ctx.fillStyle = 'rgba(14,18,40,0.62)';
-          ctx.fillRect(Math.round(sx), Math.round(sy), Math.ceil(ts), Math.ceil(ts));
+    // ---- tiles: pre-rendered static layer (floors, walls, decor), then fog of war per tile ----
+    const layer = this.staticLayer(s);
+    ctx.drawImage(layer.canvas, Math.round(ox), Math.round(oy), Math.round(s.w * ts), Math.round(s.h * ts));
+    const torches = layer.torches;
+    if (!all) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * s.w + x;
+          if (s.visible[i]) continue;
+          const [sx, sy] = toScreen(x, y);
+          // Unexplored: black. Remembered, not in sight: cool, dim memory.
+          ctx.fillStyle = s.explored[i] ? 'rgba(14,18,40,0.62)' : '#06050a';
+          ctx.fillRect(Math.floor(sx), Math.floor(sy), Math.ceil(ts) + 1, Math.ceil(ts) + 1);
         }
       }
     }
@@ -582,11 +560,101 @@ export class GameView {
     ctx.fillRect(0, 0, W, H);
     const hk = (vt - this.hurtFlash) / 260;
     if (hk >= 0 && hk < 1) { ctx.fillStyle = `rgba(200,30,30,${0.22 * (1 - hk)})`; ctx.fillRect(0, 0, W, H); }
+    const lk = (vt - this.levelFlash) / 450;
+    if (lk >= 0 && lk < 1) { ctx.fillStyle = `rgba(127,183,255,${0.22 * (1 - lk)})`; ctx.fillRect(0, 0, W, H); }
     const pk = (vt - this.poisonFlash) / 300;
     if (pk >= 0 && pk < 1) { ctx.fillStyle = `rgba(90,200,70,${0.12 * (1 - pk)})`; ctx.fillRect(0, 0, W, H); }
     const fk = (vt - this.floorFlash) / 650;
     if (fk >= 0 && fk < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - ease(fk)})`; ctx.fillRect(0, 0, W, H); }
     if (this.dim > 0) { ctx.fillStyle = `rgba(6,5,10,${this.dim})`; ctx.fillRect(0, 0, W, H); }
+  }
+
+
+  private layerCache: { grid: Uint8Array; canvas: HTMLCanvasElement; torches: Point[] } | null = null;
+
+  /**
+   * Floors, walls and decor never change during a floor, so they are drawn once at sprite
+   * resolution (16 px per tile) with procedural stone detail: per-tile tone, grit, cracks,
+   * moss along walls, puddles, contact shadows. Each frame scales this one image.
+   */
+  private staticLayer(s: GameState) {
+    if (this.layerCache && this.layerCache.grid === s.grid) return this.layerCache;
+    const c = document.createElement('canvas');
+    c.width = s.w * T; c.height = s.h * T;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+    const isF = (x: number, y: number) => x >= 0 && y >= 0 && x < s.w && y < s.h && s.grid[y * s.w + x] === FLOOR;
+    const salt = s.floor * 7919 + s.seed;
+    const torches: Point[] = [];
+    const spr = (i: number, x: number, y: number) => g.drawImage(this.sheet, (i % SHEET_COLS) * T, Math.floor(i / SHEET_COLS) * T, T, T, x * T, y * T, T, T);
+    const px = (x: number, y: number, color: string) => { g.fillStyle = color; g.fillRect(x, y, 1, 1); };
+    for (let y = 0; y < s.h; y++) {
+      for (let x = 0; x < s.w; x++) {
+        const i = y * s.w + x;
+        const h = hash(x, y, salt);
+        const X = x * T, Y = y * T;
+        if (s.grid[i] === FLOOR) {
+          spr(h % 100 < 4 ? SPRITES.floorRare[h % SPRITES.floorRare.length] : SPRITES.floor[h % SPRITES.floor.length], x, y);
+          // Pull the sand toward cool stone, with a per-tile tone shift.
+          g.fillStyle = 'rgba(36,22,40,0.36)'; g.fillRect(X, Y, T, T);
+          g.fillStyle = `rgba(${h % 2 ? '0,0,0' : '60,50,70'},${0.03 + ((h >>> 3) % 6) * 0.022})`; g.fillRect(X, Y, T, T);
+          // Grit.
+          const n = 3 + ((h >>> 5) % 4);
+          for (let k = 0; k < n; k++) {
+            const r = hash(x, y, salt + 17 + k);
+            px(X + (r % T), Y + ((r >>> 8) % T), r % 3 ? 'rgba(30,18,26,0.35)' : 'rgba(255,230,200,0.14)');
+          }
+          const roll = (h >>> 11) % 100;
+          const wallN = !isF(x, y - 1), wallS = !isF(x, y + 1), wallW = !isF(x - 1, y), wallE = !isF(x + 1, y);
+          const nearWall = wallN || wallS || wallW || wallE;
+          if (roll < 9) {
+            // Crack: a short wandering line.
+            let cx = 3 + ((h >>> 2) % 10), cy = 3 + ((h >>> 6) % 10);
+            for (let k = 0; k < 6; k++) {
+              px(X + cx, Y + cy, 'rgba(22,12,18,0.6)');
+              const r = hash(x, y, salt + 40 + k) % 3;
+              cx = Math.max(1, Math.min(14, cx + (r - 1))); cy = Math.max(1, Math.min(14, cy + 1));
+            }
+          } else if (roll < 16 && nearWall) {
+            // Moss creeping off the wall.
+            for (let k = 0; k < 9; k++) {
+              const r = hash(x, y, salt + 60 + k);
+              const ax = wallW ? r % 5 : wallE ? 11 + (r % 5) : r % T;
+              const ay = wallN ? (r >>> 8) % 5 : wallS ? 11 + ((r >>> 8) % 5) : (r >>> 8) % T;
+              px(X + ax, Y + ay, k % 3 ? 'rgba(76,118,56,0.65)' : 'rgba(120,160,80,0.6)');
+            }
+          } else if (roll < 19 && !nearWall) {
+            // Puddle with a glint.
+            g.fillStyle = 'rgba(26,34,62,0.55)';
+            g.beginPath(); g.ellipse(X + 8, Y + 9, 5, 2.4, 0, 0, Math.PI * 2); g.fill();
+            px(X + 6, Y + 8, 'rgba(170,200,240,0.55)'); px(X + 7, Y + 8, 'rgba(170,200,240,0.35)');
+          }
+          // Contact shadow under a wall face.
+          if (wallN) {
+            const sg = g.createLinearGradient(0, Y, 0, Y + 7);
+            sg.addColorStop(0, 'rgba(10,6,14,0.5)'); sg.addColorStop(1, 'rgba(10,6,14,0)');
+            g.fillStyle = sg; g.fillRect(X, Y, T, 7);
+          }
+          if (s.stairs && s.stairs.x === x && s.stairs.y === y) spr(SPRITES.stairs, x, y);
+          if (s.decor[i] >= 0) spr(s.decor[i], x, y);
+        } else if (isF(x, y + 1)) {
+          spr(h % 9 === 0 ? SPRITES.wallFaceAlt[h % 2] : SPRITES.wallFace, x, y);
+          if (h % 13 === 5) spr(SPRITES.banner, x, y);
+          else if (h % 7 === 2) torches.push({ x, y });
+        } else {
+          const near = isF(x - 1, y) || isF(x + 1, y) || isF(x, y - 1) || isF(x - 1, y + 1) || isF(x + 1, y + 1) || isF(x - 1, y - 1) || isF(x + 1, y - 1);
+          if (!near) continue;
+          g.fillStyle = '#211c2b'; g.fillRect(X, Y, T, T);
+          for (let k = 0; k < 3; k++) { const r = hash(x, y, salt + 90 + k); px(X + (r % T), Y + ((r >>> 8) % T), 'rgba(70,60,90,0.5)'); }
+          g.fillStyle = '#3b3349';
+          if (isF(x - 1, y)) g.fillRect(X, Y, 1, T);
+          if (isF(x + 1, y)) g.fillRect(X + T - 1, Y, 1, T);
+          if (isF(x, y - 1)) g.fillRect(X, Y, T, 1);
+        }
+      }
+    }
+    this.layerCache = { grid: s.grid, canvas: c, torches };
+    return this.layerCache;
   }
 
   private drawMotes(dt: number, vt: number, pp: { x: number; y: number }, toScreen: (x: number, y: number) => readonly [number, number], ts: number, dpr: number) {

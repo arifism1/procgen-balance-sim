@@ -64,3 +64,14 @@ describe('tuner', () => {
     expect(r.chosen.winRate).toBeLessThan(0.3);
   });
 });
+
+describe('median margin', () => {
+  it('is small when the CDF crosses 50 % at the edge of the target floor', async () => {
+    const { medianMargin } = await import('../src/combat/tune.ts');
+    // 100 runs: 49 end by floor 4, 1 on floor 5 -> CDF(5) = 0.50 exactly: median 5 but fragile.
+    const fragile = { runs: 100, histogram: [10, 10, 10, 19, 1, 10, 10, 10, 10, 0, 10] };
+    const solid = { runs: 100, histogram: [10, 10, 10, 10, 15, 10, 10, 5, 0, 0, 20] };
+    expect(medianMargin(fragile)).toBeCloseTo(0);
+    expect(medianMargin(solid)).toBeCloseTo(0.05);
+  });
+});

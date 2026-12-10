@@ -94,7 +94,7 @@ if (gens.length) {
   if (wfcG) decisions.push({
     title: 'WFC contradictions: restart instead of backtracking',
     choice: wfcG.failed === 0 && wfcG.retries.mean < 1 ? 'Restart is enough for this tileset' : 'Restarts are costly here; backtracking would pay off',
-    evidence: `${fmtCI(wfcG.retries, 3)} restarts per map (max ${wfcG.retriesMax}), ${wfcG.failed} of ${wfcG.n} maps hit the retry limit; median ${wfcG.msMedian.toFixed(2)} ms, p95 ${wfcG.msP95.toFixed(2)} ms. WFC still leaves the exit unreachable on ${pct(1 - wfcG.reachable.mean)} of maps, because socket rules are local and say nothing about global connectivity.`,
+    evidence: `${fmtCI(wfcG.retries, 3)} restarts per map (max ${wfcG.retriesMax}), ${wfcG.failed} of ${wfcG.n} maps hit the retry limit; median ${wfcG.msMedian.toFixed(2)} ms, p95 ${wfcG.msP95.toFixed(2)} ms. With naive corner placement the exit is still unreachable on ${pct(1 - wfcG.reachable.mean)} of WFC maps: socket rules are local and say nothing about global connectivity.`,
   });
 }
 
@@ -198,7 +198,7 @@ if (existsSync(`${RAW}/combat-heldout.json`)) {
   decisions.push({
     title: 'Tuned combat multipliers',
     choice: knobText(after.knobs),
-    evidence: `Held-out seeds ${h.seeds}: median floor ${after.median.mean} [${after.median.lo}, ${after.median.hi}], win rate ${fmtPctCI(after.win)}; ${after.meets ? 'meets' : 'misses'} the target${tuning ? `, so the held-out seeds ${after.meets === tuning.chosen.feasible ? 'agree' : 'disagree'} with the tuning seeds (median ${tuning.chosen.medianFloor}, ${pct(tuning.chosen.winRate)} wins on ${fmtRange(tuning.seeds.confirm)})` : ''}. Naive knobs: median ${before.median.mean}, ${fmtPctCI(before.win)} wins.`,
+    evidence: `Held-out seeds ${h.seeds}: median floor ${after.median.mean} [${after.median.lo}, ${after.median.hi}] (${pct(after.histogram.slice(0, 5).reduce((a, b) => a + b, 0) / after.runs)} of runs end by floor 5), win rate ${fmtPctCI(after.win)}; ${after.meets ? 'meets' : 'misses'} the target${tuning ? `, so the held-out seeds ${after.meets === tuning.chosen.feasible ? 'agree' : 'disagree'} with the tuning seeds (median ${tuning.chosen.medianFloor}, ${pct(tuning.chosen.winRate)} wins on ${fmtRange(tuning.seeds.confirm)})` : ''}. Naive knobs: median ${before.median.mean}, ${fmtPctCI(before.win)} wins.`,
   });
 }
 

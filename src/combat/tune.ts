@@ -21,6 +21,8 @@ export interface Evaluated {
   meanFloor: number;
   winRate: number;
   runs: number;
+  /** Distance of P(run ends by the target floor) from the 50 % line (see medianMargin). */
+  medianMargin: number;
   feasible: boolean;
   loss: number;
 }
@@ -30,9 +32,21 @@ export type Evaluate = (knobs: Knobs, stage: 'search' | 'confirm') => BatchStats
 export const isFeasible = (s: Pick<BatchStats, 'medianFloor' | 'winRate'>, t: Target = TARGET) =>
   s.medianFloor === t.median && s.winRate >= t.winLo && s.winRate <= t.winHi;
 
-/** Median miss dominates (1 per floor); within the right median, distance to the win target. */
-export const lossOf = (s: Pick<BatchStats, 'medianFloor' | 'winRate'>, t: Target = TARGET) =>
-  Math.abs(s.medianFloor - t.median) + 4 * Math.abs(s.winRate - t.win);
+/**
+ * How far the median sits from flipping: min(P(end <= target) - 0.5, 0.5 - P(end <= target - 1)).
+ * A config whose CDF crosses 50 % right at the edge of floor 5 can report median 5 on the tuning
+ * seeds and 4 or 6 on fresh seeds, so the loss penalises margins under MIN_MARGIN.
+ */
+export const MIN_MARGIN = 0.02;
+export function medianMargin(s: Pick<BatchStats, 'histogram' | 'runs'>, t: Target = TARGET): number {
+  if (!s.histogram?.length) return 1; // synthetic models without a distribution
+  const cdf = (f: number) => s.histogram.slice(0, f).reduce((a, b) => a + b, 0) / s.runs;
+  return Math.min(cdf(t.median) - 0.5, 0.5 - cdf(t.median - 1));
+}
+
+/** Median miss dominates (1 per floor); then distance to the win target; then a small penalty for a fragile median. */
+export const lossOf = (s: Pick<BatchStats, 'medianFloor' | 'winRate' | 'histogram' | 'runs'>, t: Target = TARGET) =>
+  Math.abs(s.medianFloor - t.median) + 4 * Math.abs(s.winRate - t.win) + 5 * Math.max(0, MIN_MARGIN - medianMargin(s, t));
 
 /** Distance from the naive knobs, used only to break ties (prefer the smallest change). */
 const changeSize = (k: Knobs) => Math.abs(k.hpMult - 1) + Math.abs(k.dmgMult - 1) + Math.abs(k.floorScale - 1);
@@ -40,7 +54,10 @@ const changeSize = (k: Knobs) => Math.abs(k.hpMult - 1) + Math.abs(k.dmgMult - 1
 export function evaluateAll(grid: Knobs[], evaluate: Evaluate, stage: 'search' | 'confirm', t: Target = TARGET): Evaluated[] {
   return grid.map((knobs) => {
     const s = evaluate(knobs, stage);
-    return { knobs, medianFloor: s.medianFloor, meanFloor: s.meanFloor, winRate: s.winRate, runs: s.runs, feasible: isFeasible(s, t), loss: lossOf(s, t) };
+    return {
+      knobs, medianFloor: s.medianFloor, meanFloor: s.meanFloor, winRate: s.winRate, runs: s.runs,
+      medianMargin: +medianMargin(s, t).toFixed(4), feasible: isFeasible(s, t), loss: +lossOf(s, t).toFixed(5),
+    };
   });
 }
 

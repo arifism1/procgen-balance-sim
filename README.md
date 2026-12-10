@@ -300,5 +300,3 @@ The combat bench (tune and held-out) runs the games in a pool of 6 worker thread
 - **The combat results come from commit c3cc331.** The tune and held-out runs used the rules at that commit. Later commits changed only the UI and app layer, and the balance snapshot test (200 bot games with a golden hash, run in CI) proves the rules are unchanged, so the results hold for HEAD.
 - **The generators use hand-picked settings and were not tuned.** The settings are CA fill 0.45 with 5 smoothing steps, a BSP minimum leaf size of 9, and a small WFC tileset of 3×3 tiles. WFC therefore fills 63×48 cells and leaves the last column as wall.
 - **The difficulty knobs are global multipliers.** They do not tune individual enemies, item drop rates or boon strength.
-
-Built with Claude Code assistance.

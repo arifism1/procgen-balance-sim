@@ -115,7 +115,7 @@ if (existsSync(`${RAW}/tuning.json`)) {
   };
   const nearest = (vals, v) => vals.reduce((bi, x, i) => (Math.abs(x - v) < Math.abs(vals[bi] - v) ? i : bi), 0);
   const ch = tuning.chosen;
-  const sub = (fs) => `floor-growth × ${fs}; cell = median floor · win %; ${tuning.coarse[0].runs} runs per cell (seeds ${fmtRange(tuning.seeds.search)}); target 5 · 15–25`;
+  const sub = (fs) => `cell = median floor · win %; ${tuning.coarse[0].runs} runs per cell (seeds ${fmtRange(tuning.seeds.search)}); target 5 · 15–25`;
   const fsList = [...new Set(tuning.coarse.map((e) => e.knobs.floorScale))];
   if (fsList.includes(1)) {
     const s = slice(1);
@@ -131,7 +131,7 @@ if (existsSync(`${RAW}/tuning.json`)) {
     const f = 'tuning-chosen-slice.svg';
     chartTitles[f] = `Grid at the chosen floor growth (× ${ch.knobs.floorScale})`;
     svg(f, heatmap({
-      title: chartTitles[f], subtitle: sub(ch.knobs.floorScale), xLabel: 'dmgMult', yLabel: 'hpMult',
+      title: chartTitles[f], subtitle: `${sub(ch.knobs.floorScale)}; outline = grid cell nearest the chosen ${knobText(ch.knobs)}`, xLabel: 'dmgMult', yLabel: 'hpMult',
       xs: dmgValues, ys: hpValues, values: s.values, labels: s.labels, min: 0, max: 100, width: 700,
       highlight: { xi: nearest(dmgValues, ch.knobs.dmgMult), yi: nearest(hpValues, ch.knobs.hpMult) },
     }));

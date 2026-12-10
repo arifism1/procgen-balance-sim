@@ -196,9 +196,9 @@ function lerpColor(stops, t) {
 }
 
 /**
- * Heatmap. values[yi][xi]; highlight: {xi, yi} outlines the chosen cell.
+ * Heatmap. values[yi][xi]; labels[yi][xi] (optional) overrides the cell text; highlight: {xi, yi} outlines the chosen cell.
  */
-export function heatmap({ title, subtitle, xLabel = '', yLabel = '', xs, ys, values, fmt = (v) => fmtNum(v), min, max, highlight, width = 640 }) {
+export function heatmap({ title, subtitle, xLabel = '', yLabel = '', xs, ys, values, labels, fmt = (v) => fmtNum(v), min, max, highlight, width = 640 }) {
   const top = subtitle ? 84 : 66;
   const left = 82, right = 24;
   const cell = Math.min(64, (width - left - right) / xs.length);
@@ -212,7 +212,7 @@ export function heatmap({ title, subtitle, xLabel = '', yLabel = '', xs, ys, val
       const { hex, lum } = lerpColor(VIRIDIS, (v - lo) / (hi - lo || 1));
       const x = left + xi * cell, y = top + yi * cell;
       inner += `<rect x="${x}" y="${y}" width="${cell - 2}" height="${cell - 2}" rx="3" fill="${hex}"/>`;
-      inner += `<text x="${x + (cell - 2) / 2}" y="${y + cell / 2 + 3}" fill="${lum > 0.55 ? '#0d1117' : '#ffffff'}" font-size="11" text-anchor="middle" font-family="${MONO}">${esc(fmt(v))}</text>`;
+      inner += `<text x="${x + (cell - 2) / 2}" y="${y + cell / 2 + 3}" fill="${lum > 0.55 ? '#0d1117' : '#ffffff'}" font-size="11" text-anchor="middle" font-family="${MONO}">${esc(labels?.[yi]?.[xi] ?? fmt(v))}</text>`;
     });
     inner += `<text x="${left - 8}" y="${top + yi * cell + cell / 2 + 3}" fill="${AXIS}" font-size="11" text-anchor="end" font-family="${MONO}">${esc(yv)}</text>`;
   });

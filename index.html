@@ -2,55 +2,139 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>procgen-balance-sim · dungeon generator lab</title>
-    <link rel="stylesheet" href="./src/demo/style.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a10" />
+    <title>Depths · a 10-floor roguelike</title>
+    <link rel="stylesheet" href="./src/app/style.css" />
   </head>
   <body>
-    <header class="bar">
-      <div class="brand"><span class="dot"></span>procgen-balance-sim</div>
-      <label>seed <input id="seed" type="number" min="0" step="1" value="1" /></label>
-      <button id="random" type="button" title="Random seed (N)">random</button>
-      <label>generator
-        <select id="gen">
-          <option value="bsp">BSP rooms</option>
-          <option value="ca">Cellular automata (raw)</option>
-          <option value="wfc">WFC tiled</option>
-        </select>
-      </label>
-      <div class="toggles">
-        <button id="t-fog" type="button" class="toggle on" title="Fog of war (F)">fog <kbd>F</kbd></button>
-        <button id="t-path" type="button" class="toggle" title="Shortest path to exit (P)">path <kbd>P</kbd></button>
-        <button id="t-regions" type="button" class="toggle" title="Unreachable regions (R)">regions <kbd>R</kbd></button>
-        <button id="t-dead" type="button" class="toggle" title="Dead ends (E)">dead ends <kbd>E</kbd></button>
+    <canvas id="world" aria-label="Dungeon"></canvas>
+
+    <div id="hud" class="hud hidden">
+      <div class="hud-top">
+        <div class="bars">
+          <div class="bar hp"><div class="fill" id="hp-fill"></div><span id="hp-text"></span></div>
+          <div class="bar xp"><div class="fill" id="xp-fill"></div><span id="xp-text"></span></div>
+        </div>
+        <div class="gear" id="gear"></div>
+        <div class="floor-tag"><span id="floor-text"></span><small id="seed-text"></small></div>
       </div>
-    </header>
-    <main class="layout">
-      <div class="stage">
-        <canvas id="view" width="768" height="576" aria-label="Dungeon map"></canvas>
-        <div id="toast" class="toast"></div>
+      <div class="hud-bottom">
+        <ul class="log" id="log"></ul>
+        <div class="hotbar" id="hotbar"></div>
       </div>
-      <aside class="panel">
-        <section>
-          <h2>map metrics</h2>
-          <dl id="metrics"></dl>
-        </section>
-        <section>
-          <h2>run</h2>
-          <dl id="run"></dl>
-        </section>
-        <section>
-          <h2>frame time</h2>
-          <canvas id="spark" width="260" height="56"></canvas>
-          <div id="ft" class="mono muted"></div>
-        </section>
-        <section class="help">
-          <h2>controls</h2>
-          <p><kbd>←↑↓→</kbd>/<kbd>WASD</kbd> walk · reach the <span class="exit-chip">exit</span> for the next seed</p>
-          <p><kbd>N</kbd> random seed · <kbd>G</kbd> next generator · <kbd>F</kbd> <kbd>P</kbd> <kbd>R</kbd> <kbd>E</kbd> overlays</p>
-        </section>
-      </aside>
-    </main>
-    <script type="module" src="./src/demo/main.ts"></script>
+      <div id="prompt" class="prompt"></div>
+      <aside id="eng" class="eng hidden"></aside>
+    </div>
+
+    <section id="loading" class="screen active">
+      <div class="loading-box">
+        <div class="logo small">DEPTHS</div>
+        <div class="progress"><div id="load-fill"></div></div>
+        <div id="load-text" class="muted mono">loading sprites and sounds</div>
+      </div>
+    </section>
+
+    <section id="title" class="screen">
+      <div class="title-wrap">
+        <div class="logo" aria-label="Depths"><span>D</span><span>E</span><span>P</span><span>T</span><span>H</span><span>S</span></div>
+        <p class="tagline">Ten floors down. One Lich. No second chances.</p>
+        <nav class="menu" id="menu">
+          <button data-action="new" class="primary">New run</button>
+          <button data-action="daily">Daily seed <small id="daily-label"></small></button>
+          <div class="seed-row">
+            <input id="custom-seed" placeholder="custom seed" maxlength="24" autocomplete="off" />
+            <button data-action="custom">Go</button>
+          </div>
+          <button data-action="history">Run history</button>
+          <button data-action="settings">Settings</button>
+          <button data-action="howto">How to play</button>
+          <button data-action="credits">Credits</button>
+        </nav>
+        <p class="title-foot muted mono" id="best-line"></p>
+      </div>
+    </section>
+
+    <section id="pause" class="screen overlay">
+      <div class="panel">
+        <h2>Paused</h2>
+        <nav class="menu">
+          <button data-action="resume" class="primary">Resume</button>
+          <button data-action="settings">Settings</button>
+          <button data-action="howto">How to play</button>
+          <button data-action="abandon">Abandon run</button>
+        </nav>
+      </div>
+    </section>
+
+    <section id="recap" class="screen overlay">
+      <div class="panel recap">
+        <h2 id="recap-title"></h2>
+        <p id="recap-sub" class="muted"></p>
+        <dl id="recap-stats" class="stats"></dl>
+        <div class="seed-share">
+          <code id="recap-seed"></code>
+          <button data-action="copy-seed" id="copy-seed">Copy seed</button>
+        </div>
+        <nav class="menu row">
+          <button data-action="retry" class="primary">Retry seed</button>
+          <button data-action="new">New run</button>
+          <button data-action="title">Title</button>
+        </nav>
+      </div>
+    </section>
+
+    <section id="settings" class="screen overlay">
+      <div class="panel">
+        <h2>Settings</h2>
+        <div class="form" id="settings-form"></div>
+        <nav class="menu row"><button data-action="back" class="primary">Done</button></nav>
+      </div>
+    </section>
+
+    <section id="history" class="screen overlay">
+      <div class="panel wide">
+        <h2>Run history</h2>
+        <div id="history-list"></div>
+        <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
+    <section id="howto" class="screen overlay">
+      <div class="panel wide">
+        <h2>How to play</h2>
+        <div class="howto-grid">
+          <div><kbd>←↑↓→</kbd> <kbd>WASD</kbd> move · walk into an enemy to attack</div>
+          <div><kbd>Space</kbd> <kbd>&gt;</kbd> take the stairs · <kbd>.</kbd> <kbd>Z</kbd> wait a turn</div>
+          <div><kbd>1</kbd>–<kbd>9</kbd> drink, read or equip from your pack</div>
+          <div><kbd>Esc</kbd> pause · <kbd>M</kbd> mute · <kbd>F1</kbd> <kbd>`</kbd> engineering overlay</div>
+        </div>
+        <ul class="tips">
+          <li>Every move is a turn. Enemies move when you do, so think before you step.</li>
+          <li>Better weapons and shields are equipped the moment you walk over them.</li>
+          <li>Archers shoot from range: close the gap or break line of sight.</li>
+          <li>Spiders hide until you are close. Slimes are slow: you can walk away.</li>
+          <li>Floor 10 holds the Lich. Kill it to win.</li>
+        </ul>
+        <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
+    <section id="credits" class="screen overlay">
+      <div class="panel wide">
+        <h2>Credits</h2>
+        <ul class="credits">
+          <li><b>Tiny Dungeon</b> by Kenney (kenney.nl), CC0 1.0 · <a href="https://opengameart.org/content/tiny-dungeon" target="_blank" rel="noopener">opengameart.org/content/tiny-dungeon</a></li>
+          <li><b>50 RPG sound effects</b> by Kenney, CC0 1.0 · <a href="https://opengameart.org/content/50-rpg-sound-effects" target="_blank" rel="noopener">opengameart.org/content/50-rpg-sound-effects</a></li>
+          <li><b>Interface Sounds</b> by Kenney, CC0 1.0 · <a href="https://opengameart.org/content/interface-sounds" target="_blank" rel="noopener">opengameart.org/content/interface-sounds</a></li>
+          <li>Code, synthesized sounds, map generators and balance tuning: original work for this project.</li>
+        </ul>
+        <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
+    <div id="fade" class="fade"></div>
+    <div id="toast" class="toast"></div>
+    <script type="module" src="./src/app/main.ts"></script>
   </body>
 </html>

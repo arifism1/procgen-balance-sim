@@ -12,7 +12,7 @@
     "smoke": "playwright test",
     "bench:gen": "node bench/gen.ts --seeds 1-1000 --gens bsp,ca,wfc --out results/raw",
     "bench:combat": "node bench/combat.ts --out results/raw",
-    "bench:quick": "node bench/gen.ts --quick --out results/raw && node bench/combat.ts --quick --out results/raw",
+    "bench:quick": "node bench/gen.ts --quick --out results/quick && node bench/combat.ts --quick --out results/quick",
     "summarize": "node tools/summarize.mjs"
   },
   "engines": {

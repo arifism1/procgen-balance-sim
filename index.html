@@ -51,16 +51,17 @@
         <nav class="menu" id="menu">
           <button data-action="new" class="primary">New run</button>
           <button data-action="daily">Daily seed <small id="daily-label"></small></button>
-          <div class="seed-row">
-            <input id="custom-seed" placeholder="custom seed" maxlength="24" autocomplete="off" />
-            <button data-action="custom">Go</button>
-          </div>
-          <button data-action="fame">Hall of fame</button>
-          <button data-action="achievements">Achievements <small id="ach-count"></small></button>
-          <button data-action="history">Run history</button>
+          <button data-action="tutorial" id="tut-primary" class="hidden">Tutorial</button>
+        </nav>
+        <div class="seed-row hidden" id="seed-row">
+          <input id="custom-seed" placeholder="any word or number" maxlength="24" autocomplete="off" aria-label="Custom seed" />
+          <button data-action="custom">Go</button>
+        </div>
+        <nav class="menu secondary" id="menu2">
+          <button data-action="records">Records <small id="ach-count"></small></button>
+          <button data-action="seed">Custom seed</button>
+          <button data-action="tutorial" id="tut-secondary">Tutorial</button>
           <button data-action="settings">Settings</button>
-          <button data-action="tutorial">Tutorial</button>
-          <button data-action="codex">Bestiary</button>
           <button data-action="howto">How to play</button>
           <button data-action="credits">Credits</button>
         </nav>
@@ -143,6 +144,19 @@
           <li>Chests hold gold and gear. Some have teeth.</li>
           <li>Floor 10 holds the Lich. Kill it to win.</li>
         </ul>
+        <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
+    <section id="records" class="screen overlay">
+      <div class="panel">
+        <h2>Records</h2>
+        <nav class="menu">
+          <button data-action="fame">Hall of fame</button>
+          <button data-action="achievements">Achievements <small id="ach-count2"></small></button>
+          <button data-action="history">Run history</button>
+          <button data-action="codex">Bestiary</button>
+        </nav>
         <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
       </div>
     </section>

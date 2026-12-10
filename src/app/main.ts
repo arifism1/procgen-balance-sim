@@ -15,7 +15,7 @@ import { tutorialState, TUTORIAL_STEPS } from './tutorial.ts';
  * App shell: screens, input, HUD and audio around the engine. The engine never sees the DOM;
  * this file turns key presses, clicks and taps into intents and engine events into sound and animation.
  */
-type Screen = 'loading' | 'title' | 'game' | 'boons' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits' | 'fame' | 'achievements' | 'codex' | 'intro' | 'tutdone';
+type Screen = 'loading' | 'title' | 'game' | 'boons' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits' | 'fame' | 'achievements' | 'codex' | 'intro' | 'tutdone' | 'records';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('world');
@@ -63,11 +63,13 @@ async function boot() {
   }
   startBackdrop();
   const hashSeed = new URLSearchParams(location.hash.slice(1)).get('seed');
-  if (hashSeed) ($('custom-seed') as HTMLInputElement).value = hashSeed;
+  if (hashSeed) { ($('custom-seed') as HTMLInputElement).value = hashSeed; $('seed-row').classList.remove('hidden'); }
   show('title');
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** localStorage can throw in sandboxed iframes; treat that as "already seen". */
+const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return '1'; } };
 
 function todayKey() {
   const d = new Date();
@@ -75,8 +77,8 @@ function todayKey() {
 }
 
 // ---------------- screens ----------------
-const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits', 'boons', 'fame', 'achievements', 'codex', 'intro', 'tutdone'];
-const SECTIONS = ['loading', 'title', 'boons', 'pause', 'recap', 'settings', 'history', 'howto', 'credits', 'fame', 'achievements', 'codex', 'intro', 'tutdone'];
+const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits', 'boons', 'fame', 'achievements', 'codex', 'intro', 'tutdone', 'records'];
+const SECTIONS = ['loading', 'title', 'boons', 'pause', 'recap', 'settings', 'history', 'howto', 'credits', 'fame', 'achievements', 'codex', 'intro', 'tutdone', 'records'];
 
 /** Music by depth: floors 1-3, 4-6, 7-9 each have their own mood; floor 10 is the boss theme. */
 function moodFor(): Mood {
@@ -103,12 +105,14 @@ function show(next: Screen) {
   if (next === 'achievements') buildAchievements();
   if (next === 'codex') buildCodex();
   hideTooltip();
-  const first = document.querySelector<HTMLButtonElement>(`#${next} .menu button, #${next} .boon-card`);
+  const first = document.querySelector<HTMLButtonElement>(`#${next} .menu button.primary`) ?? document.querySelector<HTMLButtonElement>(`#${next} .menu button, #${next} .boon-card`);
   if (first && next !== 'game') first.focus({ preventScroll: true });
 }
 
+let subReturn: Screen | null = null;
 function back() {
   audio.play('uiBack');
+  if (subReturn) { const r = subReturn; subReturn = null; show(r); return; }
   show(overlayReturn === 'game' ? 'pause' : overlayReturn);
 }
 
@@ -202,8 +206,14 @@ function confetti() {
 }
 
 function renderBest() {
-  $('ach-count').textContent = `${Object.keys(unlocked()).length}/${ACHIEVEMENTS.length}`;
+  const ach = `${Object.keys(unlocked()).length}/${ACHIEVEMENTS.length}`;
+  $('ach-count').textContent = ach;
+  $('ach-count2').textContent = ach;
   const h = loadHistory();
+  // First visit: the tutorial is a primary action; afterwards it moves to the secondary row.
+  const fresh = !h.length && !lsGet('depths.tutorial.v1');
+  $('tut-primary').classList.toggle('hidden', !fresh);
+  $('tut-secondary').classList.toggle('hidden', fresh);
   if (!h.length) { $('best-line').textContent = 'No runs yet. The stairs are waiting.'; return; }
   const b = bests(h);
   $('best-line').textContent = `${h.length} runs · deepest floor ${b.floor} · ${b.wins} ${b.wins === 1 ? 'win' : 'wins'} · best gold ${b.gold}`;
@@ -420,11 +430,33 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (screen === 'pause') { audio.play('uiBack'); show('game'); }
-    else if (['settings', 'history', 'howto', 'credits', 'fame', 'achievements'].includes(screen)) back();
+    else if (['settings', 'history', 'howto', 'credits', 'fame', 'achievements', 'codex', 'records', 'intro'].includes(screen)) back();
     return;
   }
-  if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.id === 'custom-seed') menuAction('custom');
+  if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.id === 'custom-seed') { menuAction('custom'); return; }
+  menuKeys(e);
 });
+
+/** Keyboard menus: arrows move focus between the visible buttons of the active screen; Enter/Space press. */
+function menuKeys(e: KeyboardEvent) {
+  const section = document.querySelector<HTMLElement>(`#${screen}`);
+  if (!section) return;
+  const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>('button')).filter((b) => b.offsetParent !== null);
+  if (!buttons.length) return;
+  const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(e.key)) {
+    e.preventDefault();
+    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+    buttons[(i < 0 ? 0 : i + step + buttons.length) % buttons.length].focus();
+    audio.play('ui', { vol: 0.4 });
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    (i >= 0 ? buttons[i] : buttons[0]).click();
+  } else if (e.key === ' ' && i < 0) {
+    e.preventDefault();
+    buttons[0].click();
+  }
+}
 
 // Click / tap to move: walk a path over explored tiles, one step every 95 ms.
 function clickTile(cx: number, cy: number) {
@@ -537,11 +569,21 @@ function menuAction(a: string) {
   if (a !== 'back') audio.play('ui');
   switch (a) {
     case 'new':
-      if (!localStorage.getItem('depths.intro.v1')) { try { localStorage.setItem('depths.intro.v1', '1'); } catch { /* ignore */ } show('intro'); break; }
+      if (!lsGet('depths.intro.v1')) { try { localStorage.setItem('depths.intro.v1', '1'); } catch { /* ignore */ } show('intro'); break; }
       startRun(Math.floor(Math.random() * 1_000_000_000), 'new');
       break;
     case 'descend-now': startRun(Math.floor(Math.random() * 1_000_000_000), 'new'); break;
     case 'tutorial': startTutorial(); break;
+    case 'seed': {
+      const row = $('seed-row');
+      row.classList.toggle('hidden');
+      if (!row.classList.contains('hidden')) ($('custom-seed') as HTMLInputElement).focus();
+      break;
+    }
+    case 'fame': case 'achievements': case 'history': case 'codex':
+      if (screen === 'records') subReturn = 'records';
+      show(a as Screen);
+      break;
     case 'daily': startRun(hashString(`depths-daily-${todayKey()}`) % 1_000_000_000, 'daily'); break;
     case 'custom': {
       const v = ($('custom-seed') as HTMLInputElement).value.trim();

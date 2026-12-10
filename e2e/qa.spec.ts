@@ -12,6 +12,7 @@ function watchErrors(page: Page) {
 async function startSeed(page: Page, seed: string) {
   await page.goto('/index.html');
   await expect(page.locator('#title.active')).toBeVisible({ timeout: 15_000 });
+  await page.click('#title button[data-action="seed"]');
   await page.fill('#custom-seed', seed);
   await page.click('button[data-action="custom"]');
   await page.waitForFunction(() => window.__game.screen === 'game');
@@ -29,10 +30,12 @@ test('scripted run to victory: recap, score, hall of fame and achievements', asy
   await expect(page.locator('#recap-score')).toContainText('Score');
   await page.click('#recap button[data-action="title"]');
   await expect(page.locator('#title.active')).toBeVisible();
-  await page.click('button[data-action="fame"]');
+  await page.click('#title button[data-action="records"]');
+  await page.click('#records button[data-action="fame"]');
   await expect(page.locator('#fame-list table')).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.click('button[data-action="achievements"]');
+  await expect(page.locator('#records.active')).toBeVisible();
+  await page.click('#records button[data-action="achievements"]');
   await expect(page.locator('#ach-list .ach:not(.locked)').first()).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -159,7 +162,39 @@ test('first New run shows the intro card; tutorial can be finished; bestiary fil
   await expect(page.locator('#tutdone.active')).toBeVisible();
   await page.click('#tutdone button[data-action="title"]');
   await expect(page.locator('#title.active')).toBeVisible();
-  await page.click('#title button[data-action="codex"]');
+  await page.click('#title button[data-action="records"]');
+  await page.click('#records button[data-action="codex"]');
   await expect(page.locator('#codex-list .codex-card:not(.locked)').first()).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('keyboard only: Enter on the title starts a run, arrows move focus', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/index.html');
+  await expect(page.locator('#title.active')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#title button[data-action="new"]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#title button[data-action="daily"]')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#intro.active')).toBeVisible();
+  await expect(page.locator('#intro button[data-action="descend-now"]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__game.screen === 'game');
+  expect(errors).toEqual([]);
+});
+
+for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 576 }, { width: 640, height: 360 }]) {
+  test(`title fits at ${size.width}x${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.goto('/index.html');
+    await expect(page.locator('#title.active')).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(400);
+    for (const sel of ['.logo', '#menu', '#menu2', '#best-line']) {
+      const b = (await page.locator(`#title ${sel}`).boundingBox())!;
+      expect(b.y, sel).toBeGreaterThanOrEqual(0);
+      expect(b.y + b.height, sel).toBeLessThanOrEqual(size.height);
+    }
+    await page.screenshot({ path: `test-results/title-${size.width}.png` });
+  });
+}

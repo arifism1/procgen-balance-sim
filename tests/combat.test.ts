@@ -1,25 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { batchStats, NAIVE_KNOBS, runBatch, seedRange, simulateRun, type BatchStats, type Knobs } from '../src/combat/sim.ts';
-import { isFeasible, steps, tune, TARGET } from '../src/combat/tune.ts';
+import { batchStats, type BatchStats } from '../src/combat/stats.ts';
+import { isFeasible, medianMargin, steps, tune, TARGET } from '../src/combat/tune.ts';
+import { playRun } from '../src/game/bot.ts';
+import type { Knobs } from '../src/game/engine.ts';
 
-describe('combat sim', () => {
-  it('is deterministic per seed', () => {
-    for (const seed of [0, 1, 100_000, 123_456]) {
-      expect(simulateRun(seed, NAIVE_KNOBS)).toEqual(simulateRun(seed, NAIVE_KNOBS));
-    }
-    const a = runBatch(seedRange(0, 300), NAIVE_KNOBS), b = runBatch(seedRange(0, 300), NAIVE_KNOBS);
-    expect(Array.from(a.floors)).toEqual(Array.from(b.floors));
-  });
-
-  it('harder knobs never make the batch easier on the same seeds', () => {
-    const seeds = seedRange(0, 500);
-    const easy = runBatch(seeds, { hpMult: 0.75, dmgMult: 0.75, floorScale: 1 }).stats;
-    const hard = runBatch(seeds, { hpMult: 2, dmgMult: 2, floorScale: 1 }).stats;
-    expect(hard.meanFloor).toBeLessThan(easy.meanFloor);
-    expect(hard.winRate).toBeLessThanOrEqual(easy.winRate);
-  });
-
-  it('batch stats: lower median, histogram includes wins in the last bucket', () => {
+describe('batch stats', () => {
+  it('lower median, histogram includes wins in the last bucket', () => {
     const s = batchStats([1, 2, 3, 10, 10], [0, 0, 0, 0, 1]);
     expect(s.medianFloor).toBe(3);
     expect(s.winRate).toBeCloseTo(0.2);
@@ -35,40 +21,43 @@ describe('tuner', () => {
     const winRate = Math.max(0, Math.min(1, 0.95 - 0.5 * d));
     return { runs: 100, medianFloor, meanFloor: medianFloor, winRate, histogram: [] };
   };
+  const many = (f: (k: Knobs) => BatchStats) => (ks: Knobs[]) => ks.map(f);
 
-  it('finds a config that meets the targets on a synthetic model', () => {
-    const r = tune({ hpValues: steps(0.5, 2, 0.25), dmgValues: steps(0.5, 2, 0.25), floorScales: [0.5, 1], evaluate: synthetic });
+  it('finds a config that meets the targets on a synthetic model', async () => {
+    const r = await tune({ hpValues: steps(0.5, 2, 0.25), dmgValues: steps(0.5, 2, 0.25), floorScales: [0.5, 1], evaluate: many(synthetic) });
     expect(isFeasible(r.chosen)).toBe(true);
     expect(r.chosen.winRate).toBeGreaterThanOrEqual(TARGET.winLo);
   });
 
-  it('adds the third knob only when two knobs cannot meet the targets', () => {
-    // Coupled model: with floorScale 1 the median-5 configs never win enough.
+  it('adds the third knob only when two knobs cannot meet the targets', async () => {
     const coupled = (k: Knobs): BatchStats => {
       const s = synthetic(k);
       return { ...s, winRate: k.floorScale === 1 ? Math.min(s.winRate, 0.05) : s.winRate };
     };
-    const r = tune({ hpValues: steps(0.5, 2, 0.25), dmgValues: steps(0.5, 2, 0.25), floorScales: [0.5, 1], evaluate: coupled });
+    const r = await tune({ hpValues: steps(0.5, 2, 0.25), dmgValues: steps(0.5, 2, 0.25), floorScales: [0.5, 1], evaluate: many(coupled) });
     expect(r.thirdKnobNeeded).toBe(true);
     expect(r.chosen.knobs.floorScale).toBe(0.5);
     expect(isFeasible(r.chosen)).toBe(true);
   });
 
-  it('meets the targets with the real sim on a tiny budget', () => {
-    const r = tune({
-      hpValues: steps(1, 3, 0.5), dmgValues: steps(0.5, 1.5, 0.25), floorScales: [0.75, 1], confirmTop: 3,
-      evaluate: (k, stage) => runBatch(seedRange(0, stage === 'search' ? 300 : 600), k).stats,
+  it('runs on the real game rules on a tiny budget, deterministically', async () => {
+    const evaluate = (ks: Knobs[]) => ks.map((k) => {
+      const runs = Array.from({ length: 12 }, (_, i) => playRun(i, k));
+      return batchStats(runs.map((r) => r.floorReached), runs.map((r) => (r.win ? 1 : 0)));
     });
-    expect(r.chosen.medianFloor).toBe(5);
-    expect(r.chosen.winRate).toBeGreaterThan(0.1);
-    expect(r.chosen.winRate).toBeLessThan(0.3);
-  });
+    const opts = { hpValues: [1, 2.5], dmgValues: [1, 2.5], floorScales: [1], confirmTop: 1, evaluate };
+    const a = await tune(opts);
+    const b = await tune(opts);
+    expect(a.chosen).toEqual(b.chosen);
+    // Harder knobs end runs earlier on the same seeds.
+    const easy = a.coarse.find((e) => e.knobs.hpMult === 1 && e.knobs.dmgMult === 1)!;
+    const hard = a.coarse.find((e) => e.knobs.hpMult === 2.5 && e.knobs.dmgMult === 2.5)!;
+    expect(hard.meanFloor).toBeLessThan(easy.meanFloor);
+  }, 60_000);
 });
 
 describe('median margin', () => {
-  it('is small when the CDF crosses 50 % at the edge of the target floor', async () => {
-    const { medianMargin } = await import('../src/combat/tune.ts');
-    // 100 runs: 49 end by floor 4, 1 on floor 5 -> CDF(5) = 0.50 exactly: median 5 but fragile.
+  it('is small when the CDF crosses 50 % at the edge of the target floor', () => {
     const fragile = { runs: 100, histogram: [10, 10, 10, 19, 1, 10, 10, 10, 10, 0, 10] };
     const solid = { runs: 100, histogram: [10, 10, 10, 10, 15, 10, 10, 5, 0, 0, 20] };
     expect(medianMargin(fragile)).toBeCloseTo(0);

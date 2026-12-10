@@ -18,6 +18,9 @@ export interface RunRecord {
   kills: number;
   level: number;
   killedBy: string | null;
+  gold?: number;
+  boons?: number;
+  damage?: number;
 }
 
 const DEFAULTS: Settings = { master: 0.8, sfx: 0.9, music: 0.5, shake: true, zoom: 3, overlay: false };

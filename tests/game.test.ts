@@ -77,3 +77,42 @@ describe('shadowcasting FOV', () => {
     expect(seen.has('6,1')).toBe(false); // behind the wall
   });
 });
+
+describe('M2 rules', () => {
+  it('offers three boons after the stairs and blocks other intents until one is chosen', () => {
+    const s = newRun(21);
+    s.player.x = s.stairs!.x; s.player.y = s.stairs!.y;
+    const ev = act(s, { type: 'descend' });
+    expect(ev.some((e) => e.t === 'boons')).toBe(true);
+    expect(s.pendingBoons).toHaveLength(3);
+    const turn = s.turn;
+    act(s, { type: 'wait' });
+    expect(s.turn).toBe(turn);
+    act(s, { type: 'boon', index: 0 });
+    expect(s.pendingBoons).toBeNull();
+    expect(s.boons).toHaveLength(1);
+  });
+
+  it('boons and chests are deterministic per seed', () => {
+    const a = newRun(33), b = newRun(33);
+    expect(a.chests).toEqual(b.chests);
+    for (const s of [a, b]) { s.player.x = s.stairs!.x; s.player.y = s.stairs!.y; act(s, { type: 'descend' }); }
+    expect(a.pendingBoons).toEqual(b.pendingBoons);
+    expect(Array.from(a.decor)).toEqual(Array.from(b.decor));
+  });
+
+  it('decor never disconnects a floor', () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      const s = newRun(seed);
+      const walk = new Uint8Array(s.grid.length);
+      for (let i = 0; i < walk.length; i++) walk[i] = s.grid[i] && s.decor[i] < 0 ? 1 : 0;
+      const seen = new Set<number>([s.start.y * s.w + s.start.x]);
+      const q = [s.start.y * s.w + s.start.x];
+      while (q.length) {
+        const c = q.pop()!;
+        for (const d of [-1, 1, -s.w, s.w]) if (walk[c + d] && !seen.has(c + d)) { seen.add(c + d); q.push(c + d); }
+      }
+      expect(seen.size, `seed ${seed}`).toBe(walk.reduce((a, v) => a + v, 0));
+    }
+  });
+});

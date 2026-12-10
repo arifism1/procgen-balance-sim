@@ -1,34 +1,37 @@
-import { act, newRun, type GameEvent, type GameState, type Intent } from '../game/engine.ts';
+import { act, enemyIntent, isFloor, newRun, type GameEvent, type GameState, type Intent } from '../game/engine.ts';
 import { botIntent } from '../game/bot.ts';
-import { ENEMIES, ITEMS, FLOORS, type EnemyKind } from '../game/content.ts';
+import { BOONS, ENEMIES, ITEMS, FLOORS, type EnemyKind } from '../game/content.ts';
 import { hashString } from '../game/rng.ts';
-import { analyzeMap, shortestPath, type MapMetrics } from '../analysis/metrics.ts';
+import { analyzeMap, shortestPath, type MapMetrics, type Point } from '../analysis/metrics.ts';
 import { GameView } from './render.ts';
 import { Audio, Music, type Mood, type Sfx } from './audio.ts';
 import { loadHistory, loadSettings, pushHistory, saveSettings, type RunRecord, type Settings } from './store.ts';
 
 /**
  * App shell: screens, input, HUD and audio around the engine. The engine never sees the DOM;
- * this file turns key presses into intents and engine events into sound and animation.
+ * this file turns key presses, clicks and taps into intents and engine events into sound and animation.
  */
-type Screen = 'loading' | 'title' | 'game' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits';
+type Screen = 'loading' | 'title' | 'game' | 'boons' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('world');
 const audio = new Audio();
 const music = new Music(audio);
+const params = new URLSearchParams(location.search);
+const ATTRACT = params.get('attract') === '1';
 let settings: Settings = loadSettings();
 let view: GameView;
 let screen: Screen = 'loading';
 let overlayReturn: Screen = 'title';
 let game: GameState | null = null;
 let mode: RunRecord['mode'] = 'new';
-let attract: GameState | null = null;
-let attractTimer = 0;
+let backdropGame: GameState | null = null;
+let backdropTimer = 0;
 let lastInput = 0;
-let metrics: { floor: number; m: MapMetrics; genMs: number } | null = null;
+let metrics: { floor: number; m: MapMetrics; ms: number } | null = null;
 let frame = 0;
 let last = performance.now();
+let walk: { path: Point[]; seen: number; hp: number } | null = null;
 const BASE = new URL('.', document.baseURI).href;
 
 // ---------------- boot ----------------
@@ -36,10 +39,7 @@ async function boot() {
   const sheetUrl = `${BASE}img/tinydungeon.png`;
   document.documentElement.style.setProperty('--sheet', `url("${sheetUrl}")`);
   let imgDone = 0, sfxDone = 0, sfxTotal = 1;
-  const progress = () => {
-    const k = (imgDone + sfxDone / sfxTotal) / 2;
-    $('load-fill').style.width = `${Math.round(k * 100)}%`;
-  };
+  const progress = () => { $('load-fill').style.width = `${Math.round(((imgDone + sfxDone / sfxTotal) / 2) * 100)}%`; };
   const img = new Image();
   const imgP = new Promise<void>((res, rej) => { img.onload = () => { imgDone = 1; progress(); res(); }; img.onerror = rej; });
   img.src = sheetUrl;
@@ -48,12 +48,18 @@ async function boot() {
   applySettings();
   $('daily-label').textContent = todayKey();
   renderBest();
-  startAttract();
-  const hashSeed = new URLSearchParams(location.hash.slice(1)).get('seed');
-  await wait(250);
-  if (hashSeed) { show('title'); ($('custom-seed') as HTMLInputElement).value = hashSeed; }
-  else show('title');
   requestAnimationFrame(loop);
+  await wait(250);
+  if (ATTRACT) {
+    document.body.classList.add('attract');
+    startRun(Math.floor(Math.random() * 1e9), 'new');
+    setInterval(attractTick, 170);
+    return;
+  }
+  startBackdrop();
+  const hashSeed = new URLSearchParams(location.hash.slice(1)).get('seed');
+  if (hashSeed) ($('custom-seed') as HTMLInputElement).value = hashSeed;
+  show('title');
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -64,10 +70,11 @@ function todayKey() {
 }
 
 // ---------------- screens ----------------
-const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits'];
+const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits', 'boons'];
+const SECTIONS = ['loading', 'title', 'boons', 'pause', 'recap', 'settings', 'history', 'howto', 'credits'];
 
 function moodFor(): Mood {
-  if (screen === 'game' || overlayReturn === 'game') return game && game.floor === FLOORS ? 'boss' : 'dungeon';
+  if (screen === 'game' || screen === 'boons' || overlayReturn === 'game') return game && game.floor === FLOORS ? 'boss' : 'dungeon';
   return 'title';
 }
 
@@ -75,15 +82,16 @@ function show(next: Screen) {
   const prev = screen;
   if (OVERLAYS.includes(next) && !OVERLAYS.includes(prev)) overlayReturn = prev;
   screen = next;
-  for (const id of ['loading', 'title', 'pause', 'recap', 'settings', 'history', 'howto', 'credits']) {
-    $(id).classList.toggle('active', id === next || (id === 'title' && OVERLAYS.includes(next) && overlayReturn === 'title' && next !== 'pause' && next !== 'recap'));
-  }
-  const inGame = next === 'game' || next === 'pause' || next === 'recap' || (OVERLAYS.includes(next) && overlayReturn === 'game');
+  const titleUnder = OVERLAYS.includes(next) && overlayReturn === 'title' && next !== 'pause' && next !== 'recap' && next !== 'boons';
+  for (const id of SECTIONS) $(id).classList.toggle('active', id === next || (id === 'title' && titleUnder));
+  const inGame = next === 'game' || next === 'pause' || next === 'recap' || next === 'boons' || (OVERLAYS.includes(next) && overlayReturn === 'game');
   $('hud').classList.toggle('hidden', !inGame);
+  canvas.classList.toggle('backdrop', !inGame);
   if (next !== 'loading') music.play(moodFor());
   if (next === 'settings') buildSettings();
   if (next === 'history') buildHistory();
-  const first = document.querySelector<HTMLButtonElement>(`#${next} .menu button`);
+  hideTooltip();
+  const first = document.querySelector<HTMLButtonElement>(`#${next} .menu button, #${next} .boon-card`);
   if (first && next !== 'game') first.focus({ preventScroll: true });
 }
 
@@ -92,7 +100,6 @@ function back() {
   show(overlayReturn === 'game' ? 'pause' : overlayReturn);
 }
 
-/** Fade to black, swap, fade back in. */
 async function transition(fn: () => void) {
   const f = $('fade');
   f.classList.add('on');
@@ -106,67 +113,117 @@ async function transition(fn: () => void) {
 function startRun(seed: number, m: RunRecord['mode']) {
   void transition(() => {
     mode = m;
-    stopAttract();
+    stopBackdrop();
     game = newRun(seed);
     metrics = null;
-    view.setState(game, performance.now());
+    walk = null;
+    view.backdrop = false;
+    view.setState(game);
     view.dim = 0;
+    view.zoom = settings.zoom;
     show('game');
     refreshHud();
     banner('FLOOR 1', m === 'daily' ? `daily seed ${todayKey()}` : `seed ${seed}`);
-    hint('start', 'Move with the arrow keys or WASD. Walk into enemies to attack. Find the stairs.');
+    if (!ATTRACT) hint('start', 'Arrow keys or WASD to move, or click a tile. Walk into enemies to attack. Find the stairs.');
   });
+}
+
+interface Bests { floor: number; gold: number; fastestWin: number | null; wins: number }
+function bests(h: RunRecord[]): Bests {
+  const wins = h.filter((r) => r.won);
+  return {
+    floor: h.reduce((m, r) => Math.max(m, r.floor), 0),
+    gold: h.reduce((m, r) => Math.max(m, r.gold ?? 0), 0),
+    fastestWin: wins.length ? Math.min(...wins.map((r) => r.turns)) : null,
+    wins: wins.length,
+  };
 }
 
 function endRun() {
   const s = game!;
+  walk = null;
+  const before = bests(loadHistory());
   const rec: RunRecord = {
     date: new Date().toISOString(), seed: s.seed, mode, won: s.status === 'won', floor: s.floor, turns: s.turn,
-    kills: s.kills, level: s.player.level, killedBy: s.killedBy,
+    kills: s.kills, level: s.player.level, killedBy: s.killedBy, gold: s.gold, boons: s.boons.length, damage: s.stats.damageDealt,
   };
-  pushHistory(rec);
+  if (!ATTRACT) pushHistory(rec);
   renderBest();
   setTimeout(() => {
-    $('recap-title').textContent = rec.won ? 'Victory' : 'You died';
+    $('recap-title').textContent = rec.won ? 'VICTORY' : 'You died';
     $('recap-title').className = rec.won ? 'won' : 'dead';
-    $('recap-sub').textContent = rec.won ? 'The Lich is dust. The depths are yours.' : `Killed by ${s.killedBy ?? 'the dark'} on floor ${s.floor}.`;
+    $('recap-sub').textContent = rec.won ? `The Lich is dust after ${s.turn} turns. The depths are yours.` : `Killed by ${s.killedBy ?? 'the dark'} on floor ${s.floor}.`;
     const rows: [string, string][] = [
-      ['Floor reached', `${s.floor} / ${FLOORS}`], ['Turns', String(s.turn)], ['Kills', String(s.kills)], ['Level', String(s.player.level)],
-      ['Damage dealt', String(s.stats.damageDealt)], ['Damage taken', String(s.stats.damageTaken)], ['Potions drunk', String(s.stats.potionsUsed)],
-      ['Mode', mode === 'daily' ? `daily ${todayKey()}` : mode],
+      ['Floor reached', `${s.floor} / ${FLOORS}`], ['Turns', String(s.turn)], ['Kills', `${s.kills} (${s.stats.elites} elite)`], ['Level', String(s.player.level)],
+      ['Gold', String(s.gold)], ['Chests opened', String(s.stats.chests)], ['Damage dealt / taken', `${s.stats.damageDealt} / ${s.stats.damageTaken}`],
+      ['Potions drunk', String(s.stats.potionsUsed)], ['Boons', s.boons.map((b) => BOONS[b].name).join(', ') || 'none'],
     ];
     $('recap-stats').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    const badges: string[] = [];
+    if (rec.floor > before.floor) badges.push('<span class="badge new">New deepest floor!</span>');
+    if (s.gold > before.gold && s.gold > 0) badges.push('<span class="badge new">New gold record!</span>');
+    if (rec.won && (before.fastestWin === null || rec.turns < before.fastestWin)) badges.push('<span class="badge new">Fastest win!</span>');
+    const after = bests([rec, ...loadHistory()]);
+    badges.push(`<span class="badge">best floor ${after.floor}</span>`, `<span class="badge">best gold ${after.gold}</span>`);
+    if (after.fastestWin !== null) badges.push(`<span class="badge">fastest win ${after.fastestWin} turns</span>`);
+    $('recap-bests').innerHTML = badges.join('');
     $('recap-seed').textContent = String(s.seed);
     $('copy-seed').textContent = 'Copy seed';
     show('recap');
-  }, rec.won ? 900 : 1100);
+    if (rec.won) { audio.play('win'); confetti(); }
+  }, rec.won ? 1100 : 1200);
+}
+
+function confetti() {
+  const s = game;
+  if (!s) return;
+  let n = 0;
+  const id = setInterval(() => {
+    view.onEvents([{ t: 'won' }]);
+    if (++n > 6) clearInterval(id);
+  }, 260);
 }
 
 function renderBest() {
   const h = loadHistory();
   if (!h.length) { $('best-line').textContent = 'No runs yet. The stairs are waiting.'; return; }
-  const deepest = Math.max(...h.map((r) => r.floor));
-  const wins = h.filter((r) => r.won).length;
-  $('best-line').textContent = `${h.length} runs · deepest floor ${deepest} · ${wins} ${wins === 1 ? 'win' : 'wins'}`;
+  const b = bests(h);
+  $('best-line').textContent = `${h.length} runs · deepest floor ${b.floor} · ${b.wins} ${b.wins === 1 ? 'win' : 'wins'} · best gold ${b.gold}`;
 }
 
-// ---------------- attract mode (title backdrop) ----------------
-function startAttract() {
-  attract = newRun(Math.floor(Math.random() * 1e9));
-  view.setState(attract, performance.now());
-  view.dim = 0.35;
-  view.zoom = 2.5;
-  attractTimer = window.setInterval(() => {
-    if (!attract || screen === 'game') return;
-    if (attract.status !== 'playing' || attract.turn > 1500) { startAttract(); return; }
-    const ev = act(attract, botIntent(attract));
-    view.onEvents(ev, performance.now());
-  }, 230);
+// ---------------- title backdrop (bot playing, whole map shown, slow pan) ----------------
+function startBackdrop() {
+  backdropGame = newRun(Math.floor(Math.random() * 1e9));
+  view.setState(backdropGame);
+  view.backdrop = true;
+  view.dim = 0.25;
+  view.zoom = 2;
+  clearInterval(backdropTimer);
+  backdropTimer = window.setInterval(() => {
+    if (!backdropGame || screen === 'game') return;
+    if (backdropGame.status !== 'playing' || backdropGame.turn > 1500) { startBackdrop(); return; }
+    const ev = act(backdropGame, botIntent(backdropGame));
+    if (ev.some((e) => e.t === 'descend')) { view.setState(backdropGame); return; }
+    view.onEvents(ev);
+  }, 240);
 }
-function stopAttract() {
-  clearInterval(attractTimer);
-  attract = null;
+function stopBackdrop() {
+  clearInterval(backdropTimer);
+  backdropGame = null;
+  view.backdrop = false;
   view.zoom = settings.zoom;
+}
+
+function attractTick() {
+  if (!game) return;
+  if (game.status !== 'playing') {
+    if (screen === 'recap' && performance.now() - lastInput > 4000) { lastInput = performance.now(); startRun(Math.floor(Math.random() * 1e9), 'new'); }
+    return;
+  }
+  if (screen !== 'game') return;
+  if (game.pendingBoons) { const it = botIntent(game); chooseBoon(it.type === 'boon' ? it.index : 0); return; }
+  lastInput = 0;
+  doIntent(botIntent(game));
 }
 
 // ---------------- input ----------------
@@ -175,10 +232,11 @@ const MOVES: Record<string, [number, number]> = {
   w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0], k: [0, -1], j: [0, 1], h: [-1, 0], l: [1, 0],
 };
 
-function doIntent(intent: Intent) {
+function doIntent(intent: Intent, fromWalk = false) {
   if (!game || game.status !== 'playing' || screen !== 'game') return;
+  if (!fromWalk) walk = null;
   const now = performance.now();
-  if (now - lastInput < 75) return;
+  if (!fromWalk && !ATTRACT && now - lastInput < 75) return;
   lastInput = now;
   const ev = act(game, intent);
   handleEvents(ev);
@@ -187,43 +245,80 @@ function doIntent(intent: Intent) {
 }
 
 function handleEvents(ev: GameEvent[]) {
-  const now = performance.now();
+  const s = game!;
   if (ev.some((e) => e.t === 'descend')) {
-    view.setState(game!, now);
+    view.setState(s);
     metrics = null;
+    walk = null;
     audio.play('descend');
-    const boss = game!.floor === FLOORS;
-    banner(`FLOOR ${game!.floor}`, boss ? 'the Lich awaits' : ['the air grows colder', 'something stirs below', 'deeper still', 'no way back up'][game!.floor % 4]);
     music.play(moodFor());
     refreshHud();
+    if (s.pendingBoons && !ATTRACT) setTimeout(() => openBoons(), 380);
+    else floorBanner();
     return;
   }
-  view.onEvents(ev, now);
+  view.onEvents(ev);
   const play = (n: Sfx, o?: { vol?: number; rate?: number }) => audio.play(n, o);
   for (const e of ev) {
     switch (e.t) {
-      case 'move': if (e.id === game!.player.id) play('step'); break;
-      case 'hit': play(e.dst === game!.player.id ? 'hurt' : e.crit ? 'crit' : 'hit'); break;
+      case 'move': if (e.id === s.player.id) play('step'); break;
+      case 'hit': play(e.dst === s.player.id ? 'hurt' : e.crit ? 'crit' : 'hit'); break;
       case 'die': play('kill'); break;
       case 'pickup': play(ITEMS[e.kind].type === 'scroll' ? 'scroll' : 'pickup'); break;
       case 'equip': play('equip'); break;
       case 'heal': play('potion'); break;
       case 'levelup': play('levelup'); break;
       case 'notice': play('notice'); break;
+      case 'aim': play('blocked', { vol: 0.5, rate: 1.6 }); break;
       case 'shot': play(e.bolt ? 'bolt' : 'shot'); break;
       case 'summon': play('summon'); break;
+      case 'phase': play('death', { vol: 0.6 }); banner('ENRAGED', 'the Lich tears at the dark'); break;
+      case 'teleport': play('scroll'); break;
+      case 'gold': play('pickup', { rate: 1.2 }); break;
+      case 'chest': play(e.mimic ? 'notice' : 'descend', { rate: 1.3 }); break;
+      case 'poison': play('hurt', { vol: 0.4 }); break;
       case 'reveal': case 'blink': play('scroll'); break;
       case 'blocked': play('blocked'); break;
       case 'playerDied': play('death'); break;
-      case 'won': play('win'); break;
+      case 'won': break;
     }
   }
-  contextualHints(ev);
-  const p = game!.player;
-  const onStairs = !!game!.stairs && p.x === game!.stairs.x && p.y === game!.stairs.y;
+  if (!ATTRACT) contextualHints(ev);
+  const p = s.player;
+  const onStairs = !!s.stairs && p.x === s.stairs.x && p.y === s.stairs.y;
   $('prompt').textContent = onStairs ? 'Space · descend the stairs' : '';
   $('prompt').classList.toggle('on', onStairs);
 }
+
+// Boon choice.
+function openBoons() {
+  const s = game;
+  if (!s || !s.pendingBoons) return;
+  $('boon-cards').innerHTML = s.pendingBoons.map((b, i) => {
+    const d = BOONS[b];
+    return `<button class="boon-card" data-boon="${i}">${spriteDiv(d.sprite, 'sprite', 48)}<b>${d.name}</b><span>${d.desc}</span><kbd>${i + 1}</kbd></button>`;
+  }).join('');
+  audio.play('levelup', { vol: 0.6 });
+  show('boons');
+}
+function chooseBoon(i: number) {
+  if (!game || !game.pendingBoons) return;
+  const ev = act(game, { type: 'boon', index: i });
+  audio.play('equip');
+  show('game');
+  view.onEvents(ev);
+  refreshHud();
+  floorBanner();
+}
+
+function floorBanner() {
+  const s = game!;
+  banner(`FLOOR ${s.floor}`, s.floor === FLOORS ? 'the Lich awaits' : ['the air grows colder', 'something stirs below', 'deeper still', 'no way back up'][s.floor % 4]);
+}
+$('boon-cards').addEventListener('click', (e) => {
+  const c = (e.target as HTMLElement).closest<HTMLElement>('.boon-card');
+  if (c) chooseBoon(Number(c.dataset.boon));
+});
 
 function unlockAudio() {
   const fresh = !audio.ctx;
@@ -236,6 +331,10 @@ window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement && e.key !== 'Escape' && e.key !== 'Enter') return;
   if (e.key === 'F1' || e.key === '`') { e.preventDefault(); toggleOverlay(); return; }
   if (e.key === 'm' || e.key === 'M') { toast(audio.toggleMute() ? 'Muted' : 'Sound on'); return; }
+  if (screen === 'boons') {
+    if (/^[1-3]$/.test(e.key)) chooseBoon(Number(e.key) - 1);
+    return;
+  }
   if (screen === 'game') {
     const mv = MOVES[e.key] ?? MOVES[e.key.toLowerCase()];
     if (mv) { e.preventDefault(); doIntent({ type: 'move', dx: mv[0], dy: mv[1] }); return; }
@@ -250,33 +349,109 @@ window.addEventListener('keydown', (e) => {
     else if (['settings', 'history', 'howto', 'credits'].includes(screen)) back();
     return;
   }
-  if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.id === 'custom-seed') {
-    menuAction('custom');
-  }
+  if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.id === 'custom-seed') menuAction('custom');
 });
 
-// Touch: swipe to move, tap to wait.
-let touch0: { x: number; y: number } | null = null;
-canvas.addEventListener('pointerdown', (e) => { unlockAudio(); touch0 = { x: e.clientX, y: e.clientY }; });
-canvas.addEventListener('pointerup', (e) => {
-  if (!touch0 || screen !== 'game') return;
-  const dx = e.clientX - touch0.x, dy = e.clientY - touch0.y;
-  touch0 = null;
-  if (Math.hypot(dx, dy) < 24) {
-    // Tap: step toward the tapped side of the player.
-    const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
-    const tx = e.clientX - cx, ty = e.clientY - cy;
-    if (Math.hypot(tx, ty) < 30) doIntent({ type: 'descend' });
-    else if (Math.abs(tx) > Math.abs(ty)) doIntent({ type: 'move', dx: Math.sign(tx), dy: 0 });
-    else doIntent({ type: 'move', dx: 0, dy: Math.sign(ty) });
-    return;
+// Click / tap to move: walk a path over explored tiles, one step every 95 ms.
+function clickTile(cx: number, cy: number) {
+  const s = game;
+  if (!s || screen !== 'game' || s.status !== 'playing') return;
+  const t = view.screenToTile(cx, cy);
+  const p = s.player;
+  const dist = Math.abs(t.x - p.x) + Math.abs(t.y - p.y);
+  if (dist === 0) { doIntent(s.stairs && p.x === s.stairs.x && p.y === s.stairs.y ? { type: 'descend' } : { type: 'wait' }); return; }
+  if (dist === 1) { doIntent({ type: 'move', dx: t.x - p.x, dy: t.y - p.y }); return; }
+  if (t.x < 0 || t.y < 0 || t.x >= s.w || t.y >= s.h || !s.explored[t.y * s.w + t.x]) return;
+  const path = walkPath(s, t);
+  if (path.length < 2) return;
+  walk = { path: path.slice(1), seen: visibleThreats(s), hp: p.hp };
+}
+
+function walkPath(s: GameState, to: Point): Point[] {
+  const w = s.w, n = w * s.h;
+  const prev = new Int32Array(n).fill(-1);
+  const q = new Int32Array(n);
+  const start = s.player.y * w + s.player.x, goal = to.y * w + to.x;
+  let head = 0, tail = 0;
+  prev[start] = start; q[tail++] = start;
+  while (head < tail) {
+    const c = q[head++];
+    if (c === goal) break;
+    const x = c % w, y = (c / w) | 0;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx, ny = y + dy, nb = ny * w + nx;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= s.h || prev[nb] >= 0 || !s.explored[nb]) continue;
+      if (!isFloor(s, nx, ny) && nb !== goal) continue;
+      prev[nb] = c; q[tail++] = nb;
+    }
   }
+  if (prev[goal] < 0) return [];
+  const out: Point[] = [];
+  for (let c = goal; c !== start; c = prev[c]) out.push({ x: c % w, y: (c / w) | 0 });
+  out.push({ x: s.player.x, y: s.player.y });
+  return out.reverse();
+}
+
+function visibleThreats(s: GameState) {
+  return s.enemies.filter((e) => e.hp > 0 && s.visible[e.y * s.w + e.x] && (e.awake || e.ai !== 'ambusher')).length;
+}
+
+let walkTimer = 0;
+function stepWalk(now: number) {
+  const s = game;
+  if (!walk || !s || screen !== 'game' || now < walkTimer) return;
+  walkTimer = now + 95;
+  const next = walk.path.shift();
+  // Stop when something new shows up, when hurt, or when the route is used up.
+  if (!next || visibleThreats(s) > walk.seen || s.player.hp < walk.hp) { walk = null; return; }
+  const dx = next.x - s.player.x, dy = next.y - s.player.y;
+  if (Math.abs(dx) + Math.abs(dy) !== 1) { walk = null; return; }
+  doIntent({ type: 'move', dx, dy }, true);
+  if (walk) { walk.seen = Math.max(walk.seen, 0); if (visibleThreats(s) > walk.seen) walk = null; }
+}
+
+let pointer0: { x: number; y: number; t: number } | null = null;
+let longPress = 0;
+canvas.addEventListener('pointerdown', (e) => {
+  unlockAudio();
+  pointer0 = { x: e.clientX, y: e.clientY, t: performance.now() };
+  if (e.pointerType !== 'mouse') {
+    clearTimeout(longPress);
+    longPress = window.setTimeout(() => { if (pointer0) { showTooltipAt(e.clientX, e.clientY); pointer0 = null; } }, 450);
+  }
+});
+canvas.addEventListener('pointerup', (e) => {
+  clearTimeout(longPress);
+  if (!pointer0 || screen !== 'game') { pointer0 = null; return; }
+  const dx = e.clientX - pointer0.x, dy = e.clientY - pointer0.y;
+  pointer0 = null;
+  if (Math.hypot(dx, dy) < 20) { clickTile(e.clientX, e.clientY); return; }
+  // Swipe: one step in the swipe direction.
   if (Math.abs(dx) > Math.abs(dy)) doIntent({ type: 'move', dx: Math.sign(dx), dy: 0 });
   else doIntent({ type: 'move', dx: 0, dy: Math.sign(dy) });
 });
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') showTooltipAt(e.clientX, e.clientY);
+});
+canvas.addEventListener('pointerleave', hideTooltip);
 
-window.addEventListener('blur', () => { if (screen === 'game') show('pause'); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && screen === 'game') show('pause'); });
+function showTooltipAt(cx: number, cy: number) {
+  const s = game;
+  if (!s || screen !== 'game') { hideTooltip(); return; }
+  const t = view.screenToTile(cx, cy);
+  const e = s.enemies.find((a) => a.hp > 0 && a.x === t.x && a.y === t.y && s.visible[a.y * s.w + a.x] && (a.awake || a.ai !== 'ambusher'));
+  const tip = $('tooltip');
+  if (!e) { hideTooltip(); return; }
+  const d = ENEMIES[e.kind as EnemyKind];
+  tip.innerHTML = `<b>${e.name}</b> <span class="muted">· ${d.ai}</span><div class="mini"><div style="width:${(100 * e.hp) / e.maxHp}%"></div></div>HP ${e.hp}/${e.maxHp} · ATK ${Math.round(e.atk)}<br><i>${enemyIntent(s, e)}</i>`;
+  tip.style.left = `${Math.min(window.innerWidth - 250, cx + 14)}px`;
+  tip.style.top = `${Math.max(8, cy - 70)}px`;
+  tip.classList.remove('hidden');
+}
+function hideTooltip() { $('tooltip').classList.add('hidden'); }
+
+window.addEventListener('blur', () => { if (screen === 'game' && !ATTRACT) show('pause'); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && screen === 'game' && !ATTRACT) show('pause'); });
 
 document.addEventListener('click', (e) => {
   unlockAudio();
@@ -296,14 +471,14 @@ function menuAction(a: string) {
       break;
     }
     case 'retry': if (game) startRun(game.seed, mode); break;
-    case 'title': void transition(() => { game = null; startAttract(); show('title'); }); break;
+    case 'title': void transition(() => { game = null; startBackdrop(); show('title'); }); break;
     case 'resume': show('game'); break;
     case 'abandon':
       if (game && game.status === 'playing') { game.status = 'dead'; game.killedBy = 'giving up'; endRun(); }
       break;
     case 'copy-seed': {
       const seed = $('recap-seed').textContent ?? '';
-      const url = `${location.href.split('#')[0]}#seed=${seed}`;
+      const url = `${location.href.split('#')[0].split('?')[0]}#seed=${seed}`;
       navigator.clipboard?.writeText(`Depths seed ${seed} · ${url}`).then(() => { $('copy-seed').textContent = 'Copied!'; }, () => { $('copy-seed').textContent = 'Copy failed'; });
       break;
     }
@@ -313,8 +488,8 @@ function menuAction(a: string) {
 }
 
 // ---------------- HUD ----------------
-function spriteDiv(sprite: number, cls = 'sprite') {
-  const scale = cls.includes('sm') ? 24 : 32;
+function spriteDiv(sprite: number, cls = 'sprite', size = 32) {
+  const scale = cls.includes('sm') ? 24 : size;
   return `<div class="${cls}" style="background-position:-${(sprite % 12) * scale}px -${Math.floor(sprite / 12) * scale}px"></div>`;
 }
 
@@ -331,6 +506,9 @@ function refreshHud() {
   $('seed-text').textContent = `turn ${s.turn} · seed ${s.seed}`;
   $('gear').innerHTML = `<span class="slot">${p.weapon ? spriteDiv(ITEMS[p.weapon].sprite, 'sprite sm') : '<span class="muted">fists</span>'} ATK ${p.atk}</span>`
     + `<span class="slot">${p.armor ? spriteDiv(ITEMS[p.armor].sprite, 'sprite sm') : ''} DEF ${p.def}</span>`;
+  $('status').innerHTML = `<span class="chip gold">${s.gold} gold</span>`
+    + (p.poison > 0 ? `<span class="chip poison">poisoned ${p.poison}</span>` : '')
+    + (s.boons.length ? `<span class="chip boon" title="${s.boons.map((b) => BOONS[b].name).join(', ')}">${s.boons.length} boon${s.boons.length > 1 ? 's' : ''}</span>` : '');
   const cells: string[] = [];
   for (let i = 0; i < 9; i++) {
     const k = p.inventory[i];
@@ -338,6 +516,9 @@ function refreshHud() {
   }
   $('hotbar').innerHTML = cells.join('');
   $('log').innerHTML = s.log.slice(-6).map((l) => `<li class="${l.kind}">${l.text}</li>`).join('');
+  const boss = s.enemies.find((e) => e.kind === 'lich' && e.awake && e.hp > 0);
+  $('bossbar').classList.toggle('hidden', !boss);
+  if (boss) $('boss-fill').style.width = `${(100 * boss.hp) / boss.maxHp}%`;
   if (view.overlay) refreshOverlay();
 }
 
@@ -359,7 +540,7 @@ function refreshOverlay() {
   if (!metrics || metrics.floor !== s.floor) {
     const t0 = performance.now();
     const m = analyzeMap(s.grid, s.w, s.h);
-    metrics = { floor: s.floor, m, genMs: performance.now() - t0 };
+    metrics = { floor: s.floor, m, ms: performance.now() - t0 };
     view.overlayPath = s.stairs ? shortestPath(s.grid, s.w, s.h, s.start, s.stairs) : [];
   }
   const m = metrics.m;
@@ -368,7 +549,7 @@ function refreshOverlay() {
   <dl><dt>seed</dt><dd>${s.seed}</dd><dt>floor seed</dt><dd>derive(seed, ${s.floor})</dd><dt>generator</dt><dd>BSP (benchmark pick)</dd>
   <dt>map</dt><dd>${s.w}×${s.h}</dd><dt>connectivity</dt><dd>${(m.connectivity * 100).toFixed(1)}%</dd><dt>regions</dt><dd>${m.components}</dd>
   <dt>dead ends</dt><dd>${m.deadEnds}</dd><dt>start→stairs (BFS)</dt><dd>${m.pathLength} steps</dd><dt>floor share</dt><dd>${(m.floorShare * 100).toFixed(1)}%</dd>
-  <dt>analysis time</dt><dd>${metrics.genMs.toFixed(2)} ms</dd></dl>
+  <dt>explored</dt><dd>${((100 * s.exploredFloor) / s.floorCells).toFixed(0)}%</dd><dt>analysis time</dt><dd>${metrics.ms.toFixed(2)} ms</dd></dl>
   <dl><dt>turn</dt><dd>${s.turn}</dd><dt>enemies</dt><dd>${s.enemies.length} (${awake} awake)</dd><dt>knobs</dt><dd>hp×${s.knobs.hpMult} dmg×${s.knobs.dmgMult} fg×${s.knobs.floorScale}</dd></dl>
   <h3>BALANCE TARGET (BOT POLICY)</h3><dl><dt>median floor</dt><dd>5</dd><dt>win rate</dt><dd>15–25%</dd></dl>
   <div class="muted">blue dots: start→stairs shortest path · ring: FOV radius · labels: enemy AI</div>`;
@@ -377,7 +558,7 @@ function refreshOverlay() {
 // ---------------- settings & history ----------------
 function applySettings() {
   audio.setVolumes(settings);
-  view.zoom = attract && screen !== 'game' ? 2.5 : settings.zoom;
+  if (!view.backdrop) view.zoom = settings.zoom;
   view.shakeEnabled = settings.shake;
   view.overlay = settings.overlay;
   $('eng').classList.toggle('hidden', !settings.overlay);
@@ -408,9 +589,11 @@ function buildSettings() {
 
 function buildHistory() {
   const h = loadHistory();
+  const b = bests(h);
   $('history-list').innerHTML = h.length
-    ? `<table class="hist"><tr><th>date</th><th>seed</th><th>mode</th><th>result</th><th>floor</th><th>turns</th><th>kills</th></tr>${h.map((r) =>
-      `<tr><td>${r.date.slice(0, 10)}</td><td>${r.seed}</td><td>${r.mode}</td><td class="${r.won ? 'win' : 'loss'}">${r.won ? 'won' : `died: ${r.killedBy ?? '?'}`}</td><td>${r.floor}</td><td>${r.turns}</td><td>${r.kills}</td></tr>`).join('')}</table>`
+    ? `<div class="bests"><span class="badge">best floor ${b.floor}</span><span class="badge">wins ${b.wins}</span><span class="badge">best gold ${b.gold}</span>${b.fastestWin !== null ? `<span class="badge">fastest win ${b.fastestWin} turns</span>` : ''}</div>`
+      + `<table class="hist"><tr><th>date</th><th>seed</th><th>mode</th><th>result</th><th>floor</th><th>lvl</th><th>turns</th><th>kills</th><th>gold</th></tr>${h.map((r) =>
+        `<tr><td>${r.date.slice(0, 10)}</td><td>${r.seed}</td><td>${r.mode}</td><td class="${r.won ? 'win' : 'loss'}">${r.won ? 'won' : `died: ${r.killedBy ?? '?'}`}</td><td>${r.floor}</td><td>${r.level}</td><td>${r.turns}</td><td>${r.kills}</td><td>${r.gold ?? 0}</td></tr>`).join('')}</table>`
     : '<p class="muted">No runs yet.</p>';
 }
 
@@ -422,7 +605,6 @@ function toast(msg: string) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => t.classList.remove('on'), 1600);
 }
-
 
 // ---------------- banner, hints ----------------
 let bannerTimer = 0;
@@ -446,7 +628,7 @@ function hint(key: string, text: string, sprite?: number) {
   $('hint').innerHTML = `${sprite !== undefined ? spriteDiv(sprite) : ''}<span>${text}</span>`;
   $('hint').classList.add('on');
   clearTimeout(hintTimer);
-  hintTimer = window.setTimeout(() => $('hint').classList.remove('on'), 4200);
+  hintTimer = window.setTimeout(() => $('hint').classList.remove('on'), 4500);
 }
 
 function contextualHints(ev: GameEvent[]) {
@@ -455,14 +637,18 @@ function contextualHints(ev: GameEvent[]) {
     if (e.hp > 0 && s.visible[e.y * s.w + e.x] && (e.awake || e.ai !== 'ambusher')) {
       const d = ENEMIES[e.kind as EnemyKind];
       hint(`enemy-${e.kind}`, `<b>${d.name[0].toUpperCase()}${d.name.slice(1)}</b>: ${d.blurb}`, d.sprite);
+      if (e.elite) hint('elite', 'Golden glow = elite: tougher, and it always drops loot.', e.sprite);
     }
   }
   for (const e of ev) {
-    if (e.t === 'pickup' && ITEMS[e.kind].type === 'potion') hint('potion', 'Potions go in your pack. Press the number key (1–9) to drink one.', ITEMS[e.kind].sprite);
+    if (e.t === 'aim') hint('aim', 'Dashed line: it fires next turn. Step out of its line of sight to make it miss.');
+    if (e.t === 'pickup' && ITEMS[e.kind].type === 'potion') hint('potion', 'Potions go in your pack. Press the number key (1–9) to drink one. They also cure poison.', ITEMS[e.kind].sprite);
     if (e.t === 'pickup' && ITEMS[e.kind].type === 'scroll') hint('scroll', 'Scrolls are single-use magic. Press its number key to read it.', ITEMS[e.kind].sprite);
     if (e.t === 'equip') hint('equip', 'Better gear is equipped as soon as you step on it. Check ATK and DEF at the top.', ITEMS[e.kind].sprite);
     if (e.t === 'levelup') hint('level', 'Level up: more HP and attack. Kills give XP.');
     if (e.t === 'onStairs') hint('stairs', 'Stairs! Press Space (or tap yourself) to go down. There is no way back up.');
+    if (e.t === 'chest' && !e.mimic) hint('chest', 'Chests hold gold and gear. Gold is your score.');
+    if (e.t === 'poison') hint('poison', 'Poisoned: you lose HP each turn. A potion cures it.');
   }
   const p = s.player;
   if (p.hp > 0 && p.hp <= p.maxHp * 0.35 && p.inventory.some((k) => ITEMS[k].type === 'potion')) hint('lowhp', 'Low health! Drink a potion with its number key.', ITEMS.potion.sprite);
@@ -485,8 +671,12 @@ function drawMinimap() {
     g.fillRect(ox + x * k, oy + y * k, k, k);
   }
   if (s.stairs && s.explored[s.stairs.y * s.w + s.stairs.x]) { g.fillStyle = '#6fd3a0'; g.fillRect(ox + s.stairs.x * k - 1, oy + s.stairs.y * k - 1, k + 2, k + 2); }
-  g.fillStyle = '#e0524a';
-  for (const e of s.enemies) if (e.hp > 0 && s.visible[e.y * s.w + e.x] && (e.awake || e.ai !== 'ambusher')) g.fillRect(ox + e.x * k, oy + e.y * k, k, k);
+  g.fillStyle = '#f2c14e';
+  for (const ch of s.chests) if (s.explored[ch.y * s.w + ch.x]) g.fillRect(ox + ch.x * k, oy + ch.y * k, k, k);
+  for (const e of s.enemies) if (e.hp > 0 && s.visible[e.y * s.w + e.x] && (e.awake || e.ai !== 'ambusher')) {
+    g.fillStyle = e.ai === 'boss' ? '#d59cff' : '#e0524a';
+    g.fillRect(ox + e.x * k, oy + e.y * k, k, k);
+  }
   g.fillStyle = (frame >> 4) & 1 ? '#ffffff' : '#7fb7ff';
   g.fillRect(ox + s.player.x * k - 1, oy + s.player.y * k - 1, k + 2, k + 2);
 }
@@ -502,6 +692,7 @@ function pollGamepad(now: number) {
   const edge = (i: number) => { const v = pressed(i); const was = padPrev[i]; padPrev[i] = v; return v && !was; };
   if (edge(9)) { unlockAudio(); if (screen === 'game') show('pause'); else if (screen === 'pause') show('game'); else if (screen === 'title') menuAction('new'); }
   if (screen === 'recap' && edge(0)) menuAction('retry');
+  if (screen === 'boons') { if (edge(14)) chooseBoon(0); else if (edge(12) || edge(13)) chooseBoon(1); else if (edge(15)) chooseBoon(2); return; }
   if (screen !== 'game') return;
   const ax = pad.axes[0] ?? 0, ay = pad.axes[1] ?? 0;
   let dx = 0, dy = 0;
@@ -520,8 +711,9 @@ function loop(now: number) {
   last = now;
   frame++;
   api.frame = frame;
+  stepWalk(now);
   view.draw(now, dt);
-  if (screen === 'game' && frame % 4 === 0) drawMinimap();
+  if ((screen === 'game' || screen === 'boons') && frame % 4 === 0) drawMinimap();
   pollGamepad(now);
   requestAnimationFrame(loop);
 }
@@ -530,13 +722,22 @@ const api = {
   frame: 0,
   get screen() { return screen; },
   get state() { return game; },
+  get view() { return view; },
   start: (seed: number) => startRun(seed, 'custom'),
   act: (i: Intent) => doIntent(i),
-  bot: () => game && doIntent(botIntent(game)),
-  /** Lets the scripted bot play n turns at once (smoke tests, trailer capture). */
+  bot: () => {
+    if (!game) return;
+    if (screen === 'boons') { const it = botIntent(game); chooseBoon(it.type === 'boon' ? it.index : 0); return; }
+    lastInput = 0;
+    doIntent(botIntent(game));
+  },
+  /** Lets the scripted bot play n turns at once (smoke tests, screenshots). Boon screens are auto-picked. */
   autoplay: (n: number) => {
-    for (let i = 0; i < n && game && game.status === 'playing' && screen === 'game'; i++) {
+    for (let i = 0; i < n && game && game.status === 'playing'; i++) {
+      if (game.pendingBoons) { const it = botIntent(game); const ev = act(game, it); view.onEvents(ev); if (screen === 'boons') show('game'); continue; }
+      if (screen !== 'game') break;
       handleEvents(act(game, botIntent(game)));
+      if (game.pendingBoons) { $('boons').classList.remove('active'); }
       if (game.status !== 'playing') endRun();
     }
     refreshHud();

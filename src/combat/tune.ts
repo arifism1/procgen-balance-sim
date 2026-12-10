@@ -1,4 +1,5 @@
-import type { BatchStats, Knobs } from './sim.ts';
+import type { BatchStats } from './stats.ts';
+import type { Knobs } from '../game/engine.ts';
 
 /**
  * Grid-search tuner for the combat knobs.
@@ -27,7 +28,8 @@ export interface Evaluated {
   loss: number;
 }
 
-export type Evaluate = (knobs: Knobs, stage: 'search' | 'confirm') => BatchStats;
+/** Evaluates several configs at once (so a worker pool can run them in parallel). */
+export type Evaluate = (knobs: Knobs[], stage: 'search' | 'confirm') => BatchStats[] | Promise<BatchStats[]>;
 
 export const isFeasible = (s: Pick<BatchStats, 'medianFloor' | 'winRate'>, t: Target = TARGET) =>
   s.medianFloor === t.median && s.winRate >= t.winLo && s.winRate <= t.winHi;
@@ -51,9 +53,10 @@ export const lossOf = (s: Pick<BatchStats, 'medianFloor' | 'winRate' | 'histogra
 /** Distance from the naive knobs, used only to break ties (prefer the smallest change). */
 const changeSize = (k: Knobs) => Math.abs(k.hpMult - 1) + Math.abs(k.dmgMult - 1) + Math.abs(k.floorScale - 1);
 
-export function evaluateAll(grid: Knobs[], evaluate: Evaluate, stage: 'search' | 'confirm', t: Target = TARGET): Evaluated[] {
-  return grid.map((knobs) => {
-    const s = evaluate(knobs, stage);
+export async function evaluateAll(grid: Knobs[], evaluate: Evaluate, stage: 'search' | 'confirm', t: Target = TARGET): Promise<Evaluated[]> {
+  const stats = await evaluate(grid, stage);
+  return grid.map((knobs, i) => {
+    const s = stats[i];
     return {
       knobs, medianFloor: s.medianFloor, meanFloor: s.meanFloor, winRate: s.winRate, runs: s.runs,
       medianMargin: +medianMargin(s, t).toFixed(4), feasible: isFeasible(s, t), loss: +lossOf(s, t).toFixed(5),
@@ -88,13 +91,13 @@ export interface TuneReport {
 
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
-export function tune(o: TuneOptions): TuneReport {
+export async function tune(o: TuneOptions): Promise<TuneReport> {
   const t = o.target ?? TARGET;
   const grid = (fs: number) => o.hpValues.flatMap((hpMult) => o.dmgValues.map((dmgMult) => ({ hpMult, dmgMult, floorScale: fs })));
 
   const hpStep = o.hpValues.length > 1 ? o.hpValues[1] - o.hpValues[0] : 0.1;
   const dmgStep = o.dmgValues.length > 1 ? o.dmgValues[1] - o.dmgValues[0] : 0.1;
-  const refineAround = (best: Evaluated): Evaluated[] => {
+  const refineAround = (best: Evaluated): Promise<Evaluated[]> => {
     const offsets = [-0.5, -0.25, 0, 0.25, 0.5];
     const local: Knobs[] = [];
     for (const a of offsets) for (const b of offsets) {
@@ -106,18 +109,19 @@ export function tune(o: TuneOptions): TuneReport {
   };
 
   // Two knobs first: the coarse grid plus a local refinement around its best cell.
-  const coarse = evaluateAll(grid(1), o.evaluate, 'search', t);
-  const refine = refineAround([...coarse].sort(byLoss)[0]);
+  const coarse = await evaluateAll(grid(1), o.evaluate, 'search', t);
+  const refine = await refineAround([...coarse].sort(byLoss)[0]);
   const twoKnobFeasible = [...coarse, ...refine].filter((e) => e.feasible).length;
   const thirdKnobNeeded = twoKnobFeasible === 0;
   if (thirdKnobNeeded) {
     // Third knob: the same grid for every other floor-growth scale, then refine around the new best.
-    for (const fs of o.floorScales) if (fs !== 1) coarse.push(...evaluateAll(grid(fs), o.evaluate, 'search', t));
-    refine.push(...refineAround([...coarse].sort(byLoss)[0]));
+    const extra = o.floorScales.filter((fs) => fs !== 1).flatMap((fs) => grid(fs));
+    coarse.push(...(await evaluateAll(extra, o.evaluate, 'search', t)));
+    refine.push(...(await refineAround([...coarse].sort(byLoss)[0])));
   }
 
   const top = [...coarse, ...refine].sort(byLoss).slice(0, o.confirmTop ?? 5);
-  const confirm = evaluateAll(top.map((e) => e.knobs), o.evaluate, 'confirm', t).sort(byLoss);
+  const confirm = (await evaluateAll(top.map((e) => e.knobs), o.evaluate, 'confirm', t)).sort(byLoss);
   return { target: t, twoKnobFeasible, thirdKnobNeeded, coarse, refine, confirm, chosen: confirm[0] };
 }
 

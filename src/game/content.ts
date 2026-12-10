@@ -3,7 +3,7 @@
  * packed tilesheet (12 x 11 tiles of 16 px).
  */
 export type AiKind = 'chaser' | 'erratic' | 'ranged' | 'ambusher' | 'boss';
-export type EnemyKind = 'rat' | 'bat' | 'archer' | 'spider' | 'slime' | 'brute' | 'lich';
+export type EnemyKind = 'rat' | 'bat' | 'archer' | 'spider' | 'slime' | 'brute' | 'mimic' | 'lich';
 
 export interface EnemyDef {
   kind: EnemyKind;
@@ -31,7 +31,8 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
   spider: { kind: 'spider', name: 'cave spider', sprite: 122, ai: 'ambusher', hp: 9, atk: 4, def: 1, speed: 100, xp: 6, sight: 2, minFloor: 3, maxFloor: 10, weight: 2.5, blurb: 'Hides until you are close, then strikes hard.' },
   slime: { kind: 'slime', name: 'green slime', sprite: 108, ai: 'chaser', hp: 14, atk: 3, def: 1, speed: 50, xp: 5, sight: 6, minFloor: 2, maxFloor: 9, weight: 2.5, blurb: 'Slow and tough. Walk away or wear it down.' },
   brute: { kind: 'brute', name: 'horned brute', sprite: 110, ai: 'chaser', hp: 20, atk: 6, def: 2, speed: 100, xp: 12, sight: 7, minFloor: 5, maxFloor: 10, weight: 2, blurb: 'Hits like a falling wall.' },
-  lich: { kind: 'lich', name: 'the Lich', sprite: 84, ai: 'boss', hp: 60, atk: 7, def: 2, speed: 100, xp: 50, sight: 10, range: 6, minFloor: 10, maxFloor: 10, weight: 0, blurb: 'Master of the depths. Raises the dead.' },
+  mimic: { kind: 'mimic', name: 'mimic', sprite: 92, ai: 'chaser', hp: 14, atk: 5, def: 1, speed: 100, xp: 10, sight: 8, minFloor: 99, maxFloor: 0, weight: 0, blurb: 'That chest has teeth. Mimics hit hard but drop gold.' },
+  lich: { kind: 'lich', name: 'Lich', sprite: 84, ai: 'boss', hp: 60, atk: 7, def: 2, speed: 100, xp: 50, sight: 10, range: 6, minFloor: 10, maxFloor: 10, weight: 0, blurb: 'Master of the depths. Raises the dead.' },
 };
 
 export type ItemType = 'potion' | 'scroll' | 'weapon' | 'armor';
@@ -64,12 +65,33 @@ export const ITEMS: Record<ItemKind, ItemDef> = {
 
 export const SPRITES = {
   player: 97,
-  floor: [48, 48, 48, 49, 50],
+  /** Floor variants, weighted by repetition. */
+  floor: [48, 48, 48, 48, 48, 48, 49, 50, 48, 48, 48, 49],
+  floorRare: [42, 51, 52],
   wallFace: 40,
-  wallTop: 57,
+  wallFaceAlt: [28, 41, 57],
   stairs: 39,
-  bones: 65,
+  chest: 89,
+  /** Blocking room-corner decor: barrels, crates, shelves, graves. */
+  decor: [82, 82, 63, 75, 73, 72, 64, 65, 74],
+  banner: 29,
+  gold: 66,
 };
+
+export type BoonKind = 'vigor' | 'might' | 'guard' | 'lifesteal' | 'keen' | 'flask' | 'thorns' | 'regen';
+export interface BoonDef { kind: BoonKind; name: string; desc: string; sprite: number; stackable: boolean }
+export const BOONS: Record<BoonKind, BoonDef> = {
+  vigor: { kind: 'vigor', name: 'Vigor', desc: '+10 max HP and heal 10.', sprite: 115, stackable: true },
+  might: { kind: 'might', name: 'Might', desc: '+2 attack.', sprite: 104, stackable: true },
+  guard: { kind: 'guard', name: 'Guard', desc: '+1 defence.', sprite: 102, stackable: true },
+  lifesteal: { kind: 'lifesteal', name: 'Leech', desc: 'Heal 20% of the damage you deal.', sprite: 114, stackable: true },
+  keen: { kind: 'keen', name: 'Keen Edge', desc: '+12% critical-hit chance.', sprite: 105, stackable: true },
+  flask: { kind: 'flask', name: 'Flask', desc: 'Two healing potions, right now.', sprite: 115, stackable: true },
+  thorns: { kind: 'thorns', name: 'Thorns', desc: 'Melee attackers take 3 damage.', sprite: 118, stackable: true },
+  regen: { kind: 'regen', name: 'Second Wind', desc: 'Regenerate 1 HP every 4 turns (not 9).', sprite: 113, stackable: false },
+};
+/** The bot's fixed boon policy: Flask when below half HP, otherwise the first offered boon in this order. */
+export const BOT_BOON_ORDER: BoonKind[] = ['might', 'vigor', 'lifesteal', 'guard', 'keen', 'regen', 'thorns', 'flask'];
 
 export const FLOORS = 10;
 export const MAP_W = 48;

@@ -121,7 +121,7 @@ table.hist th { color: var(--muted); font-weight: 600; }
   .gear { display: none; }
 }
 
-.banner { position: absolute; left: 50%; top: 28%; transform: translate(-50%, -50%) scale(0.96); text-align: center; opacity: 0; transition: opacity 0.5s ease, transform 0.6s ease; }
+.banner { position: absolute; left: 50%; top: 17%; transform: translate(-50%, -50%) scale(0.96); text-align: center; opacity: 0; transition: opacity 0.5s ease, transform 0.6s ease; }
 .banner.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .banner b { display: block; font: 900 clamp(34px, 6vw, 64px) var(--mono); letter-spacing: 0.12em; color: var(--gold); text-shadow: 0 3px 0 #8a4b1f, 0 0 30px rgba(232, 106, 58, 0.5); }
 .banner small { display: block; margin-top: 4px; font: 600 15px var(--mono); color: #d8cfbf; letter-spacing: 0.08em; text-shadow: 0 1px 4px #000; }
@@ -129,3 +129,27 @@ table.hist th { color: var(--muted); font-weight: 600; }
 .hint.on { opacity: 1; transform: translate(-50%, 0); }
 .hint .sprite { flex: none; }
 @media (max-width: 700px) { .minimap { width: 120px; height: 85px; } }
+
+.status { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.status .chip { background: rgba(15, 12, 20, 0.78); border: 1px solid #3a3348; border-radius: 8px; padding: 4px 9px; }
+.status .gold { color: var(--gold); } .status .poison { color: #9be36b; border-color: #4f7a35; } .status .boon { color: #d59cff; }
+.bossbar { position: absolute; left: 50%; top: 62px; transform: translateX(-50%); width: min(460px, 60vw); text-align: center; font-size: 11px; letter-spacing: 0.25em; color: #d59cff; }
+.bossbar .track { height: 10px; margin-top: 4px; border-radius: 5px; background: rgba(20, 10, 30, 0.85); border: 1px solid #6b4a8a; overflow: hidden; }
+#boss-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #7b3fd0, #d59cff); transition: width 0.3s; }
+.tooltip { position: fixed; z-index: 30; pointer-events: none; min-width: 170px; max-width: 240px; background: rgba(16, 12, 24, 0.95); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.tooltip b { color: var(--gold); text-transform: capitalize; } .tooltip .mini { height: 6px; border-radius: 3px; background: #2a1f2a; margin: 5px 0; overflow: hidden; }
+.tooltip .mini > div { height: 100%; background: #e0524a; } .tooltip i { color: #c9c0d6; font-style: normal; }
+.boon-wrap { text-align: center; animation: pop 0.3s cubic-bezier(.2, 1.4, .4, 1); }
+.boon-wrap h2 { margin: 0 0 4px; font: 900 30px var(--mono); color: #d59cff; letter-spacing: 0.06em; text-shadow: 0 0 24px rgba(176, 124, 255, 0.5); }
+.boon-cards { display: flex; gap: 16px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+.boon-card { width: 190px; padding: 18px 14px; border-radius: 14px; background: linear-gradient(180deg, rgba(40, 28, 60, 0.95), rgba(20, 14, 30, 0.95)); border: 1px solid #5a4380; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s; font-family: var(--mono); color: var(--text); }
+.boon-card:hover, .boon-card:focus-visible { transform: translateY(-4px) scale(1.03); border-color: #d59cff; box-shadow: 0 10px 30px rgba(176, 124, 255, 0.35); outline: none; background: linear-gradient(180deg, rgba(50, 34, 76, 0.95), rgba(24, 16, 36, 0.95)); }
+.boon-card .sprite { width: 48px; height: 48px; background-size: 576px 528px; }
+.boon-card b { font-size: 16px; color: #ecdcff; } .boon-card span { font-size: 12.5px; color: #c9c0d6; font-weight: 400; } .boon-card kbd { margin-top: 4px; }
+.bests { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 0 0 14px; }
+.bests .badge { font: 700 11.5px var(--mono); padding: 4px 9px; border-radius: 999px; background: rgba(242, 193, 78, 0.12); border: 1px solid rgba(242, 193, 78, 0.5); color: var(--gold); }
+.bests .badge.new { background: rgba(111, 211, 160, 0.15); border-color: var(--mint); color: var(--mint); animation: pulse 1s ease-in-out infinite; }
+.recap h2.won { font-size: 34px; text-shadow: 0 0 30px rgba(111, 211, 160, 0.6); }
+body.attract .hint, body.attract .prompt { display: none; }
+#world.backdrop { filter: blur(1.5px) saturate(0.8); transform: scale(1.03); }
+#world { transition: filter 0.6s ease, transform 0.6s ease; }

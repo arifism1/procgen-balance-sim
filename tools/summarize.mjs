@@ -4,8 +4,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { bootstrapCI, fmtCI, mdTable, quantile } from './stats.mjs';
 import { barChart, groupedBars, heatmap, PALETTE } from './svgchart.mjs';
 
-const RAW = 'results/raw';
-const OUT = 'results';
+// Usage: node tools/summarize.mjs [rawDir] [outDir]   (defaults: results/raw results)
+const RAW = process.argv[2] ?? 'results/raw';
+const OUT = process.argv[3] ?? 'results';
 const read = (f) => JSON.parse(readFileSync(`${RAW}/${f}`, 'utf8'));
 const svg = (file, content) => { writeFileSync(`${OUT}/${file}`, content); charts.push(file); };
 const charts = [];

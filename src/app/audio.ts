@@ -152,3 +152,107 @@ export class Audio {
     o.stop(t + dur + 0.02);
   }
 }
+
+/**
+ * Procedural music: a filtered drone, a slow minor pad and sparse plucked notes, scheduled
+ * a little ahead on the audio clock. Moods crossfade (title, dungeon, boss).
+ */
+export type Mood = 'title' | 'dungeon' | 'boss' | 'silent';
+const SCALES: Record<Exclude<Mood, 'silent'>, { root: number; notes: number[]; tempo: number; bright: number }> = {
+  title: { root: 110, notes: [0, 3, 5, 7, 10, 12, 15], tempo: 0.9, bright: 900 },
+  dungeon: { root: 98, notes: [0, 2, 3, 7, 8, 12, 14], tempo: 0.75, bright: 700 },
+  boss: { root: 82.4, notes: [0, 1, 4, 6, 7, 12, 13], tempo: 1.4, bright: 1300 },
+};
+
+export class Music {
+  private bus: GainNode | null = null;
+  private timer = 0;
+  private mood: Mood = 'silent';
+  private nextNote = 0;
+  private step = 0;
+  private audio: Audio;
+  constructor(audio: Audio) { this.audio = audio; }
+
+  play(mood: Mood) {
+    const ctx = this.audio.ctx;
+    if (!ctx) { this.pending = mood; return; }
+    if (mood === this.mood) return;
+    const old = this.bus;
+    if (old) {
+      old.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
+      setTimeout(() => old.disconnect(), 3000);
+    }
+    clearInterval(this.timer);
+    this.mood = mood;
+    if (mood === 'silent') { this.bus = null; return; }
+    const bus = ctx.createGain();
+    bus.gain.value = 0;
+    bus.gain.setTargetAtTime(0.55, ctx.currentTime, 0.8);
+    bus.connect(this.audio.music);
+    this.bus = bus;
+    const sc = SCALES[mood];
+    // Drone: two detuned saws through a slowly wobbling low-pass.
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = sc.bright * 0.5; lp.Q.value = 2;
+    const lfo = ctx.createOscillator(); const lfoG = ctx.createGain();
+    lfo.frequency.value = 0.07; lfoG.gain.value = sc.bright * 0.25;
+    lfo.connect(lfoG).connect(lp.frequency); lfo.start();
+    const dg = ctx.createGain(); dg.gain.value = 0.09;
+    for (const det of [-7, 6]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = sc.root / 2; o.detune.value = det;
+      o.connect(lp); o.start();
+      this.voices.push(o);
+    }
+    lp.connect(dg).connect(bus);
+    this.voices.push(lfo);
+    this.nextNote = ctx.currentTime + 0.3;
+    this.step = 0;
+    const tick = () => {
+      if (!this.bus || this.bus !== bus) return;
+      while (this.nextNote < ctx.currentTime + 0.4) {
+        this.note(bus, sc, this.nextNote);
+        this.nextNote += (0.5 + Math.random() * 0.5) / sc.tempo;
+      }
+    };
+    this.timer = window.setInterval(tick, 120);
+    const oldVoices = this.voices.splice(0, this.voices.length - 3);
+    setTimeout(() => oldVoices.forEach((v) => { try { v.stop(); } catch { /* already stopped */ } }), 3000);
+  }
+
+  private voices: OscillatorNode[] = [];
+  pending: Mood | null = null;
+
+  /** Call after the AudioContext exists (first input) to start any mood requested earlier. */
+  resume() { if (this.pending) { const m = this.pending; this.pending = null; this.mood = 'silent'; this.play(m); } }
+
+  private note(bus: GainNode, sc: { root: number; notes: number[]; bright: number }, t: number) {
+    const ctx = this.audio.ctx!;
+    this.step++;
+    const rest = Math.random() < 0.35;
+    if (rest) return;
+    const semis = sc.notes[Math.floor(Math.random() * sc.notes.length)] + (Math.random() < 0.3 ? 12 : 0);
+    const f = sc.root * 2 ** (semis / 12) * 2;
+    const o = ctx.createOscillator();
+    o.type = this.step % 8 === 0 ? 'triangle' : 'sine';
+    o.frequency.value = f;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.07, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 2.2);
+    const d = ctx.createDelay(); d.delayTime.value = 0.33;
+    const fb = ctx.createGain(); fb.gain.value = 0.35;
+    o.connect(g);
+    g.connect(bus);
+    g.connect(d); d.connect(fb).connect(d); fb.connect(bus);
+    o.start(t); o.stop(t + 2.3);
+    if (this.step % 16 === 0) {
+      // Pad swell on the root and fifth.
+      for (const st of [0, 7, sc.notes[2]]) {
+        const po = ctx.createOscillator(); po.type = 'triangle'; po.frequency.value = sc.root * 2 ** (st / 12);
+        const pg = ctx.createGain();
+        pg.gain.setValueAtTime(0, t); pg.gain.linearRampToValueAtTime(0.035, t + 1.5); pg.gain.linearRampToValueAtTime(0, t + 4.5);
+        po.connect(pg).connect(bus); po.start(t); po.stop(t + 4.6);
+      }
+    }
+  }
+}

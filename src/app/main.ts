@@ -1,10 +1,10 @@
 import { act, newRun, type GameEvent, type GameState, type Intent } from '../game/engine.ts';
 import { botIntent } from '../game/bot.ts';
-import { ITEMS, FLOORS } from '../game/content.ts';
+import { ENEMIES, ITEMS, FLOORS, type EnemyKind } from '../game/content.ts';
 import { hashString } from '../game/rng.ts';
 import { analyzeMap, shortestPath, type MapMetrics } from '../analysis/metrics.ts';
 import { GameView } from './render.ts';
-import { Audio, type Sfx } from './audio.ts';
+import { Audio, Music, type Mood, type Sfx } from './audio.ts';
 import { loadHistory, loadSettings, pushHistory, saveSettings, type RunRecord, type Settings } from './store.ts';
 
 /**
@@ -16,6 +16,7 @@ type Screen = 'loading' | 'title' | 'game' | 'pause' | 'recap' | 'settings' | 'h
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('world');
 const audio = new Audio();
+const music = new Music(audio);
 let settings: Settings = loadSettings();
 let view: GameView;
 let screen: Screen = 'loading';
@@ -65,6 +66,11 @@ function todayKey() {
 // ---------------- screens ----------------
 const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits'];
 
+function moodFor(): Mood {
+  if (screen === 'game' || overlayReturn === 'game') return game && game.floor === FLOORS ? 'boss' : 'dungeon';
+  return 'title';
+}
+
 function show(next: Screen) {
   const prev = screen;
   if (OVERLAYS.includes(next) && !OVERLAYS.includes(prev)) overlayReturn = prev;
@@ -74,6 +80,7 @@ function show(next: Screen) {
   }
   const inGame = next === 'game' || next === 'pause' || next === 'recap' || (OVERLAYS.includes(next) && overlayReturn === 'game');
   $('hud').classList.toggle('hidden', !inGame);
+  if (next !== 'loading') music.play(moodFor());
   if (next === 'settings') buildSettings();
   if (next === 'history') buildHistory();
   const first = document.querySelector<HTMLButtonElement>(`#${next} .menu button`);
@@ -106,7 +113,8 @@ function startRun(seed: number, m: RunRecord['mode']) {
     view.dim = 0;
     show('game');
     refreshHud();
-    toast(m === 'daily' ? `Daily seed ${todayKey()}` : `Seed ${seed}`);
+    banner('FLOOR 1', m === 'daily' ? `daily seed ${todayKey()}` : `seed ${seed}`);
+    hint('start', 'Move with the arrow keys or WASD. Walk into enemies to attack. Find the stairs.');
   });
 }
 
@@ -184,7 +192,10 @@ function handleEvents(ev: GameEvent[]) {
     view.setState(game!, now);
     metrics = null;
     audio.play('descend');
-    toast(`Floor ${game!.floor}`);
+    const boss = game!.floor === FLOORS;
+    banner(`FLOOR ${game!.floor}`, boss ? 'the Lich awaits' : ['the air grows colder', 'something stirs below', 'deeper still', 'no way back up'][game!.floor % 4]);
+    music.play(moodFor());
+    refreshHud();
     return;
   }
   view.onEvents(ev, now);
@@ -207,14 +218,21 @@ function handleEvents(ev: GameEvent[]) {
       case 'won': play('win'); break;
     }
   }
+  contextualHints(ev);
   const p = game!.player;
   const onStairs = !!game!.stairs && p.x === game!.stairs.x && p.y === game!.stairs.y;
   $('prompt').textContent = onStairs ? 'Space · descend the stairs' : '';
   $('prompt').classList.toggle('on', onStairs);
 }
 
-window.addEventListener('keydown', (e) => {
+function unlockAudio() {
+  const fresh = !audio.ctx;
   audio.unlock();
+  if (fresh) { music.pending = music.pending ?? moodFor(); music.resume(); }
+}
+
+window.addEventListener('keydown', (e) => {
+  unlockAudio();
   if (e.target instanceof HTMLInputElement && e.key !== 'Escape' && e.key !== 'Enter') return;
   if (e.key === 'F1' || e.key === '`') { e.preventDefault(); toggleOverlay(); return; }
   if (e.key === 'm' || e.key === 'M') { toast(audio.toggleMute() ? 'Muted' : 'Sound on'); return; }
@@ -239,7 +257,7 @@ window.addEventListener('keydown', (e) => {
 
 // Touch: swipe to move, tap to wait.
 let touch0: { x: number; y: number } | null = null;
-canvas.addEventListener('pointerdown', (e) => { audio.unlock(); touch0 = { x: e.clientX, y: e.clientY }; });
+canvas.addEventListener('pointerdown', (e) => { unlockAudio(); touch0 = { x: e.clientX, y: e.clientY }; });
 canvas.addEventListener('pointerup', (e) => {
   if (!touch0 || screen !== 'game') return;
   const dx = e.clientX - touch0.x, dy = e.clientY - touch0.y;
@@ -261,7 +279,7 @@ window.addEventListener('blur', () => { if (screen === 'game') show('pause'); })
 document.addEventListener('visibilitychange', () => { if (document.hidden && screen === 'game') show('pause'); });
 
 document.addEventListener('click', (e) => {
-  audio.unlock();
+  unlockAudio();
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
   if (btn) menuAction(btn.dataset.action!);
 });
@@ -405,6 +423,97 @@ function toast(msg: string) {
   toastTimer = window.setTimeout(() => t.classList.remove('on'), 1600);
 }
 
+
+// ---------------- banner, hints ----------------
+let bannerTimer = 0;
+function banner(title: string, sub: string) {
+  $('banner-title').textContent = title;
+  $('banner-sub').textContent = sub;
+  $('banner').classList.add('on');
+  clearTimeout(bannerTimer);
+  bannerTimer = window.setTimeout(() => $('banner').classList.remove('on'), 1800);
+}
+
+const HINT_KEY = 'depths.hints.v1';
+let seenHints: Set<string>;
+try { seenHints = new Set(JSON.parse(localStorage.getItem(HINT_KEY) ?? '[]')); } catch { seenHints = new Set(); }
+let hintTimer = 0;
+/** Shows a one-time contextual tip (remembered across runs). */
+function hint(key: string, text: string, sprite?: number) {
+  if (seenHints.has(key)) return;
+  seenHints.add(key);
+  try { localStorage.setItem(HINT_KEY, JSON.stringify([...seenHints])); } catch { /* ignore */ }
+  $('hint').innerHTML = `${sprite !== undefined ? spriteDiv(sprite) : ''}<span>${text}</span>`;
+  $('hint').classList.add('on');
+  clearTimeout(hintTimer);
+  hintTimer = window.setTimeout(() => $('hint').classList.remove('on'), 4200);
+}
+
+function contextualHints(ev: GameEvent[]) {
+  const s = game!;
+  for (const e of s.enemies) {
+    if (e.hp > 0 && s.visible[e.y * s.w + e.x] && (e.awake || e.ai !== 'ambusher')) {
+      const d = ENEMIES[e.kind as EnemyKind];
+      hint(`enemy-${e.kind}`, `<b>${d.name[0].toUpperCase()}${d.name.slice(1)}</b>: ${d.blurb}`, d.sprite);
+    }
+  }
+  for (const e of ev) {
+    if (e.t === 'pickup' && ITEMS[e.kind].type === 'potion') hint('potion', 'Potions go in your pack. Press the number key (1–9) to drink one.', ITEMS[e.kind].sprite);
+    if (e.t === 'pickup' && ITEMS[e.kind].type === 'scroll') hint('scroll', 'Scrolls are single-use magic. Press its number key to read it.', ITEMS[e.kind].sprite);
+    if (e.t === 'equip') hint('equip', 'Better gear is equipped as soon as you step on it. Check ATK and DEF at the top.', ITEMS[e.kind].sprite);
+    if (e.t === 'levelup') hint('level', 'Level up: more HP and attack. Kills give XP.');
+    if (e.t === 'onStairs') hint('stairs', 'Stairs! Press Space (or tap yourself) to go down. There is no way back up.');
+  }
+  const p = s.player;
+  if (p.hp > 0 && p.hp <= p.maxHp * 0.35 && p.inventory.some((k) => ITEMS[k].type === 'potion')) hint('lowhp', 'Low health! Drink a potion with its number key.', ITEMS.potion.sprite);
+  if (s.stairs && s.visible[s.stairs.y * s.w + s.stairs.x]) hint('see-stairs', 'You spot the stairs down. Explore for loot first, or dive.');
+}
+
+// ---------------- minimap ----------------
+function drawMinimap() {
+  const s = game;
+  const c = $<HTMLCanvasElement>('minimap');
+  if (!s) return;
+  const g = c.getContext('2d')!;
+  const k = Math.floor(Math.min(c.width / s.w, c.height / s.h));
+  const ox = Math.floor((c.width - s.w * k) / 2), oy = Math.floor((c.height - s.h * k) / 2);
+  g.clearRect(0, 0, c.width, c.height);
+  for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
+    const i = y * s.w + x;
+    if (!s.explored[i] || !s.grid[i]) continue;
+    g.fillStyle = s.visible[i] ? '#c99a62' : '#5d4936';
+    g.fillRect(ox + x * k, oy + y * k, k, k);
+  }
+  if (s.stairs && s.explored[s.stairs.y * s.w + s.stairs.x]) { g.fillStyle = '#6fd3a0'; g.fillRect(ox + s.stairs.x * k - 1, oy + s.stairs.y * k - 1, k + 2, k + 2); }
+  g.fillStyle = '#e0524a';
+  for (const e of s.enemies) if (e.hp > 0 && s.visible[e.y * s.w + e.x] && (e.awake || e.ai !== 'ambusher')) g.fillRect(ox + e.x * k, oy + e.y * k, k, k);
+  g.fillStyle = (frame >> 4) & 1 ? '#ffffff' : '#7fb7ff';
+  g.fillRect(ox + s.player.x * k - 1, oy + s.player.y * k - 1, k + 2, k + 2);
+}
+
+// ---------------- gamepad ----------------
+const padPrev: Record<number, boolean> = {};
+let padRepeat = 0;
+function pollGamepad(now: number) {
+  const pads = navigator.getGamepads?.() ?? [];
+  const pad = pads.find((p) => p && p.connected);
+  if (!pad) return;
+  const pressed = (i: number) => !!pad.buttons[i]?.pressed;
+  const edge = (i: number) => { const v = pressed(i); const was = padPrev[i]; padPrev[i] = v; return v && !was; };
+  if (edge(9)) { unlockAudio(); if (screen === 'game') show('pause'); else if (screen === 'pause') show('game'); else if (screen === 'title') menuAction('new'); }
+  if (screen === 'recap' && edge(0)) menuAction('retry');
+  if (screen !== 'game') return;
+  const ax = pad.axes[0] ?? 0, ay = pad.axes[1] ?? 0;
+  let dx = 0, dy = 0;
+  if (pressed(14) || ax < -0.5) dx = -1; else if (pressed(15) || ax > 0.5) dx = 1;
+  else if (pressed(12) || ay < -0.5) dy = -1; else if (pressed(13) || ay > 0.5) dy = 1;
+  if ((dx || dy) && now > padRepeat) { padRepeat = now + 150; doIntent({ type: 'move', dx, dy }); }
+  if (!dx && !dy) padRepeat = 0;
+  if (edge(0)) doIntent({ type: 'descend' });
+  if (edge(2)) doIntent({ type: 'wait' });
+  if (edge(3)) { const slot = game!.player.inventory.findIndex((k) => ITEMS[k].type === 'potion'); if (slot >= 0) doIntent({ type: 'use', slot }); }
+}
+
 // ---------------- main loop ----------------
 function loop(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -412,6 +521,8 @@ function loop(now: number) {
   frame++;
   api.frame = frame;
   view.draw(now, dt);
+  if (screen === 'game' && frame % 4 === 0) drawMinimap();
+  pollGamepad(now);
   requestAnimationFrame(loop);
 }
 

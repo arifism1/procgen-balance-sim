@@ -1,0 +1,190 @@
+{
+  "project": "procgen-balance-sim",
+  "generatedAt": "2026-12-10T06:42:18.567Z",
+  "seeds": {
+    "tuning": "generators: 1–1000 (no tuning); combat tuning run seeds 0–9,999",
+    "heldOut": "combat 100,000–109,999"
+  },
+  "headline": [
+    {
+      "label": "Combat balance on held-out seeds (target: median floor 5, 15–25% wins)",
+      "value": "median 5 · 18.6% wins",
+      "detail": "Before (naive knobs): median 9, 33.5% [32.6%, 34.4%] wins. After (hp×2.563 dmg×0.75 floor-growth×0.75): 18.6% [17.8%, 19.4%] wins over 10,000 runs on seeds 100,000–109,999."
+    },
+    {
+      "label": "Exit reachable from start (naive corner placement)",
+      "value": "BSP 100% · CA 65% · WFC 25%",
+      "detail": "1000 seeds per generator; BSP rooms 100.0% [100.0%, 100.0%]; Cellular automata (raw) 64.9% [62.0%, 67.9%]; WFC tiled 24.7% [22.0%, 27.5%]"
+    },
+    {
+      "label": "Generation time, median per 64×48 map",
+      "value": "BSP 0.01 ms · CA 0.51 ms · WFC 1.89 ms",
+      "detail": "p95: BSP 0.02 ms, CA 0.53 ms, WFC 1.98 ms; Apple M2"
+    }
+  ],
+  "tables": [
+    {
+      "title": "Generators on a 64×48 map, seeds 1–1,000 (mean [95% bootstrap CI])",
+      "columns": [
+        "Generator",
+        "Largest-component share",
+        "Fully connected maps",
+        "Corner start→exit reachable",
+        "Dead-end cells / map",
+        "Start→exit path (cells)",
+        "Floor share",
+        "Gen ms median",
+        "Gen ms p95",
+        "WFC retries / map",
+        "Failed maps"
+      ],
+      "rows": [
+        [
+          "BSP rooms",
+          "100.0% [100.0%, 100.0%]",
+          "100.0% [100.0%, 100.0%]",
+          "100.0% [100.0%, 100.0%]",
+          "0.0 [0.0, 0.0]",
+          "140.5 [139.3, 141.8]",
+          "32.8%",
+          "0.014",
+          "0.024",
+          "–",
+          0
+        ],
+        [
+          "Cellular automata (raw)",
+          "95.1% [94.6%, 95.7%]",
+          "24.1% [21.5%, 26.7%]",
+          "64.9% [62.0%, 67.9%]",
+          "3.9 [3.8, 4.1]",
+          "102.5 [101.6, 103.4]",
+          "58.5%",
+          "0.511",
+          "0.529",
+          "–",
+          0
+        ],
+        [
+          "WFC tiled",
+          "70.7% [69.4%, 71.9%]",
+          "2.2% [1.3%, 3.1%]",
+          "24.7% [22.0%, 27.5%]",
+          "5.6 [5.4, 5.7]",
+          "108.5 [106.5, 110.5]",
+          "22.5%",
+          "1.894",
+          "1.984",
+          "0.021 [0.013, 0.030]",
+          0
+        ]
+      ]
+    },
+    {
+      "title": "Combat balance: target median floor 5 and win rate 15–25% (95% bootstrap CI, held-out seeds)",
+      "columns": [
+        "Config",
+        "Knobs",
+        "Seeds",
+        "Runs",
+        "Median floor",
+        "Mean floor",
+        "Win rate",
+        "Meets target"
+      ],
+      "rows": [
+        [
+          "Before (naive)",
+          "hp×1 dmg×1 floor-growth×1",
+          "100,000–109,999",
+          10000,
+          "9 [9, 9]",
+          "8.32 [8.28, 8.36]",
+          "33.5% [32.6%, 34.4%]",
+          "no"
+        ],
+        [
+          "After (tuned)",
+          "hp×2.563 dmg×0.75 floor-growth×0.75",
+          "100,000–109,999",
+          10000,
+          "5 [5, 5]",
+          "5.74 [5.68, 5.80]",
+          "18.6% [17.8%, 19.4%]",
+          "yes"
+        ],
+        [
+          "Tuned, on tuning seeds",
+          "hp×2.563 dmg×0.75 floor-growth×0.75",
+          "0–9,999",
+          10000,
+          "5",
+          "5.70",
+          "19.0%",
+          "yes"
+        ]
+      ]
+    }
+  ],
+  "charts": [
+    {
+      "file": "combat-before-after.svg",
+      "title": "Where runs end: before vs after tuning"
+    },
+    {
+      "file": "gen-reachable.svg",
+      "title": "Exit reachable from start (naive corner placement)"
+    },
+    {
+      "file": "tuning-two-knobs.svg",
+      "title": "Two-knob grid (floor growth fixed at 1)"
+    },
+    {
+      "file": "tuning-chosen-slice.svg",
+      "title": "Grid at the chosen floor growth (× 0.75)"
+    },
+    {
+      "file": "gen-connectivity.svg",
+      "title": "Share of floor in the largest connected region"
+    },
+    {
+      "file": "gen-deadends.svg",
+      "title": "Dead-end cells per map"
+    },
+    {
+      "file": "gen-pathlength.svg",
+      "title": "Start→exit path length (double-BFS farthest pair)"
+    },
+    {
+      "file": "gen-time.svg",
+      "title": "Generation time per map (mean)"
+    }
+  ],
+  "decisions": [
+    {
+      "title": "Default generator for the demo",
+      "choice": "BSP rooms",
+      "evidence": "Highest share of maps where the exit is reachable from the start: 100.0% [100.0%, 100.0%] over 1000 seeds, versus Cellular automata (raw) 64.9% [62.0%, 67.9%] and WFC tiled 24.7% [22.0%, 27.5%]. Median generation time 0.01 ms (p95 0.02 ms)."
+    },
+    {
+      "title": "Ship raw cellular automata without a connectivity pass?",
+      "choice": "No: CA needs a flood-fill/repair pass before it can ship",
+      "evidence": "Only 24.1% [21.5%, 26.7%] of raw CA maps are a single region; the largest region holds 95.1% [94.6%, 95.7%] of the floor, and the exit is reachable on 64.9% [62.0%, 67.9%] of maps."
+    },
+    {
+      "title": "WFC contradictions: restart instead of backtracking",
+      "choice": "Restart is enough for this tileset",
+      "evidence": "0.021 [0.013, 0.030] restarts per map (max 1), 0 of 1000 maps hit the retry limit; median 1.89 ms, p95 1.98 ms. With naive corner placement the exit is still unreachable on 75.3% of WFC maps: socket rules are local and say nothing about global connectivity."
+    },
+    {
+      "title": "Two knobs or three?",
+      "choice": "Three: added a floor-growth scale knob",
+      "evidence": "0 of 145 two-knob configs (coarse grid + refinement, 2000 runs each) met median floor = 5 with a 15–25% win rate: with floor growth fixed, every config with median 5 had a win rate of at most 5.8%. Varying floor growth gave 5 feasible configs."
+    },
+    {
+      "title": "Tuned combat multipliers",
+      "choice": "hp×2.563 dmg×0.75 floor-growth×0.75",
+      "evidence": "Held-out seeds 100,000–109,999: median floor 5 [5, 5] (55.3% of runs end by floor 5), win rate 18.6% [17.8%, 19.4%]; meets the target, so the held-out seeds agree with the tuning seeds (median 5, 19.0% wins on 0–9,999). Naive knobs: median 9, 33.5% [32.6%, 34.4%] wins."
+    }
+  ]
+}

@@ -165,7 +165,7 @@ body.attract .hint, body.attract .prompt { display: none; }
 .ach.locked { opacity: 0.45; filter: grayscale(1); } .ach.locked b { color: var(--muted); }
 .score-line { font: 800 18px var(--mono); color: var(--gold); text-align: center; margin: 0 0 10px; }
 .score-line small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
-.pause-btn { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); pointer-events: auto; padding: 4px 12px; font-size: 13px; opacity: 0.75; display: none; }
+.pause-btn { position: absolute; right: 12px; bottom: 66px; pointer-events: auto; padding: 4px 12px; font-size: 13px; opacity: 0.8; display: none; }
 .rotate-hint { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; display: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font: 600 12px var(--mono); pointer-events: none; }
 @media (pointer: coarse) { .pause-btn { display: block; } }
 @media (orientation: portrait) and (max-width: 640px) { .rotate-hint { display: block; } }
@@ -178,6 +178,7 @@ body.attract .hint, body.attract .prompt { display: none; }
   .log { width: min(320px, 40vw); font-size: 10.5px; padding: 4px 6px; }
   .log li:nth-child(-n+3) { display: none; }
   .hotbar .cell { width: 34px; height: 34px; }
+  .pause-btn { bottom: 48px; right: 8px; }
   .hotbar .sprite { --sz: 24px; }
   .hint { bottom: 50px; font-size: 11.5px; }
   .banner b { font-size: 34px; }
@@ -186,4 +187,13 @@ body.attract .hint, body.attract .prompt { display: none; }
   .stats { gap: 2px 18px; font-size: 12px; }
   .boon-card { width: 160px; padding: 10px; }
   .eng { top: 100px; width: 240px; font-size: 10.5px; }
+}
+@media (max-height: 560px) {
+  .logo { font-size: clamp(40px, 9vh, 72px); }
+  .tagline { margin: 0 0 6px; font-size: 13px; }
+  .title-wrap { gap: 6px; }
+  .menu:not(.row) { display: grid; grid-template-columns: 1fr 1fr; width: min(520px, 92vw); gap: 6px; }
+  .menu:not(.row) .seed-row { grid-column: span 2; }
+  .menu button { padding: 7px 10px; font-size: 12.5px; }
+  .title-foot { margin-top: 4px; }
 }

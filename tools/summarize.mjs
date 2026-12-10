@@ -143,7 +143,7 @@ if (existsSync(`${RAW}/tuning.json`)) {
     choice: tuning.thirdKnobNeeded ? 'Three: added a floor-growth scale knob' : 'Two knobs (hpMult, dmgMult) were enough',
     evidence: tuning.thirdKnobNeeded
       ? `0 of ${all.filter((e) => e.knobs.floorScale === 1).length} two-knob configs (coarse grid + refinement, ${tuning.coarse[0].runs} runs each) met median floor = 5 with a 15–25% win rate: with floor growth fixed, every config with median 5 had a win rate of at most ${pct(Math.max(0, ...all.filter((e) => e.knobs.floorScale === 1 && e.medianFloor === 5).map((e) => e.winRate)))}. Varying floor growth gave ${all.filter((e) => e.feasible).length} feasible configs.`
-      : `${tuning.twoKnobFeasible} two-knob configs met both targets on ${tuning.coarse[0].runs} runs each.`,
+      : `${tuning.twoKnobFeasible} of ${all.filter((e) => e.knobs.floorScale === 1).length} two-knob configs (coarse grid + refinement, ${tuning.coarse[0].runs} runs each) met median floor = 5 with a 15–25% win rate, so floor growth stays at its designed value.`,
   });
 }
 
@@ -192,15 +192,28 @@ if (existsSync(`${RAW}/combat-heldout.json`)) {
     ],
   }));
   headline.unshift({
-    label: 'Combat balance on held-out seeds (target: median floor 5, 15–25% wins)',
+    label: `Combat balance on held-out seeds, ${h.meta?.engine ? 'real game rules played by the scripted bot' : 'combat model'} (target: median floor 5, 15–25% wins)`,
     value: `median ${after.median.mean} · ${pct(after.win.mean)} wins`,
     detail: `Before (naive knobs): median ${before.median.mean}, ${fmtPctCI(before.win)} wins. After (${knobText(after.knobs)}): ${fmtPctCI(after.win)} wins over ${after.runs.toLocaleString('en-US')} runs on seeds ${h.seeds}.`,
   });
   decisions.push({
     title: 'Tuned combat multipliers',
     choice: knobText(after.knobs),
-    evidence: `Held-out seeds ${h.seeds}: median floor ${after.median.mean} [${after.median.lo}, ${after.median.hi}] (${pct(after.histogram.slice(0, 5).reduce((a, b) => a + b, 0) / after.runs)} of runs end by floor 5), win rate ${fmtPctCI(after.win)}; ${after.meets ? 'meets' : 'misses'} the target${tuning ? `, so the held-out seeds ${after.meets === tuning.chosen.feasible ? 'agree' : 'disagree'} with the tuning seeds (median ${tuning.chosen.medianFloor}, ${pct(tuning.chosen.winRate)} wins on ${fmtRange(tuning.seeds.confirm)})` : ''}. Naive knobs: median ${before.median.mean}, ${fmtPctCI(before.win)} wins.`,
+    evidence: `${h.meta?.engine ? 'For the scripted bot (src/game/bot.ts) playing the real rules. ' : ''}Held-out seeds ${h.seeds}: median floor ${after.median.mean} [${after.median.lo}, ${after.median.hi}] (${pct(after.histogram.slice(0, 5).reduce((a, b) => a + b, 0) / after.runs)} of runs end by floor 5), win rate ${fmtPctCI(after.win)}; ${after.meets ? 'meets' : 'misses'} the target${tuning ? `, so the held-out seeds ${after.meets === tuning.chosen.feasible ? 'agree' : 'disagree'} with the tuning seeds (median ${tuning.chosen.medianFloor}, ${pct(tuning.chosen.winRate)} wins on ${fmtRange(tuning.seeds.confirm)})` : ''}. Naive knobs: median ${before.median.mean}, ${fmtPctCI(before.win)} wins.`,
   });
+}
+
+// The rules engine is the simulation: cost of a bot run, from the held-out stage.
+if (existsSync(`${RAW}/combat-heldout.json`)) {
+  const h = read('combat-heldout.json');
+  if (h.meta?.engine && h.after?.cpuMsPerRun) {
+    const runs = h.before.runs + h.after.runs;
+    decisions.push({
+      title: 'Balance the real game, not a model of it',
+      choice: `The bench plays complete games of Depths with the scripted bot in ${h.meta.workers} worker threads`,
+      evidence: `A tuned bot run costs ${h.after.cpuMsPerRun.toFixed(2)} ms per core and lasts ${h.after.meanTurns.toFixed(0)} turns on average; the ${runs.toLocaleString('en-US')} held-out runs took ${(h.meta.totalMs / 1000).toFixed(1)} s of wall time on ${h.meta.cpu}. Results are reassembled in seed order, so they do not depend on the worker count.`,
+    });
+  }
 }
 
 // Put the strongest single chart first (the site shows the first one that exists).

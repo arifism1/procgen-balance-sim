@@ -1,88 +1,156 @@
-# procgen-balance-sim
+# Depths · procgen-balance-sim
 
 [![CI](https://github.com/arifism1/procgen-balance-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/arifism1/procgen-balance-sim/actions/workflows/ci.yml)
 
-![The same seed from all three generators, with unreachable regions in red](media/generators.png)
+**Depths** is a turn-based roguelike for the browser: ten floors of torch-lit dungeon, one Lich at the bottom, no second chances. Underneath it is a measured engineering project. The map generator was picked by benchmarking three algorithms over 1,000 seeds, and the difficulty was tuned by letting a scripted bot play the real game thousands of times, then checking the result on seeds the tuner never saw.
+
+**[Play Depths in the browser](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/index.html)**
+
+![Depths: a torch-lit room mid-fight, with HUD, minimap and message log](media/depths.png)
 
 > **Key findings** (from [`results/summary.json`](results/summary.json))
+> _These numbers are from the previous benchmark run. They are refreshed from the final real-rules run after the code freeze._
 > - **Combat balance on held-out seeds:** median 5 · 18.6% wins. That is 18.6% [17.8%, 19.4%] wins over 10,000 runs on seeds 100,000–109,999, against median 9, 33.5% [32.6%, 34.4%] wins with the naive knobs.
 > - **Exit reachable from the start (naive corner placement):** BSP 100% · CA 65% · WFC 25%. Raw cellular automata produce a single region on only 24.1% [21.5%, 26.7%] of maps.
 > - **Two knobs were not enough:** 0 of 145 two-knob configs met median floor = 5 with a 15–25% win rate. Every two-knob config with median 5 won at most 5.8% of runs. Adding a floor-growth knob gave 5 feasible configs.
 
 ## Overview
 
-This repo asks two questions a roguelike has to answer before it can ship.
+Depths is the game; procgen-balance-sim is the lab behind it. Both live in this repo and share one rules engine.
 
-1. **Which dungeon generator gives playable maps?** It compares three generators on a 64×48 grid over seeds 1–1,000:
-   - **BSP:** binary space partitioning into rooms, joined by L-shaped corridors.
-   - **Raw cellular automata (CA):** cave smoothing with no repair pass.
-   - **Simple tiled Wave Function Collapse (WFC):** tiles placed by edge-matching rules.
+- **The game** (`index.html`, `src/app/`) is a canvas renderer, UI and audio layer around an engine-free rules module (`src/game/`). The renderer only reads game state and sends intents such as "move east" or "drink slot 2".
+- **The lab** (`bench/`, `tools/`, `lab.html`) runs the same rules headlessly:
+  - a generator benchmark comparing BSP, raw cellular automata and tiled Wave Function Collapse (WFC);
+  - a balance tuner that plays complete games with a scripted bot, using worker threads.
 
-   Each map is measured for connectivity, start-to-exit reachability, dead ends, path length and generation time.
-2. **Can the combat be tuned to a target difficulty?** The target is that half of all runs end by floor 5 (median floor = 5) and that 15–25% of runs win.
-   - A deterministic 10-floor combat sim is grid-searched on tuning seeds.
-   - The chosen config is then checked on 10,000 held-out runs that the tuner never saw.
+The game ships the measured choices: BSP maps, and the enemy multipliers the tuner chose.
 
-Every number on this page is copied from `results/`, which `tools/summarize.mjs` generates from the raw benchmark JSON.
+## The game
+
+![The Lich's arena on floor 10](media/depths-boss.png)
+
+### Features
+
+- **Floors:** 10 seeded BSP floors, with a boss arena on floor 10.
+- **Sight and light:** shadowcasting field of view, remembered tiles in cool shadow, and a flickering torch light with wall torches.
+- **Combat:** bump-to-attack, with hit-stop, knockback, damage numbers and death puffs.
+  - Ranged enemies telegraph: a dashed aim line appears one turn before they fire, so you can step out of their sight.
+  - Ambushers announce themselves with a "!".
+- **Loot:** potions, two kinds of scroll, four weapons and two shields. Better gear is equipped as soon as you step on it.
+  - Chests hold gold and gear, and some of them are mimics.
+  - Gold feeds your score. There is no shop, so gold cannot change the measured balance.
+- **Boons:** taking the stairs offers 1 of 3. Examples: Vigor, Might, Guard, Leech, Keen Edge, Flask, Thorns, Second Wind.
+- **Threats:** elites with a golden glow that always drop loot, poison from spider bites, and the Lich, who summons the dead, enrages at half HP and blinks around the arena.
+- **Ways to play:** daily seed, custom seed, a share-seed button, run history, a top-10 hall of fame and 12 achievements.
+- **Score:** 100 × floor + 10 × kills + 25 × elites + gold + 1,000 for the Lich.
+- **Audio:** sound effects for every action, plus procedural music with a different mood every three floors, an ambient bed and a boss theme.
+- **Presentation:** a loading screen, a title over a live bot-played dungeon, pause (also on tab blur), settings (volumes, shake, tile size, overlay), contextual first-time hints, a minimap and a victory screen.
+- **Engineering overlay** (F1 or `): live map metrics, seed, generator, enemy AI labels, the start→stairs path and the bot's balance target.
+- **Trailer mode:** `?attract=1` makes the bot play full screen; `?attract=1&floor=10` starts at the boss.
+
+### Controls
+
+| Input | Action |
+|---|---|
+| Arrows / WASD / hjkl | Move; walk into an enemy to attack or into a chest to open it |
+| Click or tap a tile | Walk there; stops when a threat appears or you are hurt |
+| Space / > / Enter | Take the stairs (or tap yourself while on them) |
+| . or Z | Wait a turn |
+| 1–9 | Drink, read or equip from the pack (or tap the hotbar) |
+| 1–3 | Choose a boon |
+| Esc / P | Pause |
+| M | Mute |
+| F1 or ` | Engineering overlay |
+| Mouse hover / long-press | Enemy tooltip: HP, attack and what it is about to do |
+| Gamepad | D-pad or stick to move, A to descend, X to wait, Y to drink, Start to pause |
+
+### Enemies
+
+| Enemy | AI | Notes |
+|---|---|---|
+| Giant rat | chaser | Floors 1–4. Weak, often in packs. |
+| Cave bat | erratic | Fast, with random moves. |
+| Goblin archer | ranged | Aims, then fires. Backs away when you get close. |
+| Cave spider | ambusher | Hidden until you are within 2 tiles. Its bite poisons. |
+| Green slime | chaser (slow) | Moves every other turn. Tough. |
+| Horned brute | chaser | Floor 5 and deeper. Hits hard. |
+| Mimic | chaser | Comes out of a chest. Drops extra gold. |
+| The Lich | boss | Aimed bolts and summoning. At half HP it enrages: summons in pairs and blinks. |
+
+### Boons
+
+Each time you take the stairs you pick 1 of 3. Boons stack, except Second Wind.
+
+| Boon | Effect |
+|---|---|
+| Vigor | +10 max HP and heal 10 |
+| Might | +2 attack |
+| Guard | +1 defence |
+| Leech | Heal 20% of the damage you deal |
+| Keen Edge | +12% critical-hit chance |
+| Flask | Two healing potions, right now |
+| Thorns | Melee attackers take 3 damage |
+| Second Wind | Regenerate 1 HP every 4 turns instead of 9 |
+
+### Credits
+
+| Asset | Author | Source | Licence |
+|---|---|---|---|
+| Tiny Dungeon (sprites) | Kenney | https://opengameart.org/content/tiny-dungeon | CC0 1.0 |
+| 50 RPG sound effects | Kenney | https://opengameart.org/content/50-rpg-sound-effects | CC0 1.0 |
+| Interface Sounds | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 |
+| Music, ambient bed and some effects | this project | synthesized at runtime with WebAudio (`src/app/audio.ts`) | original |
+
+Only the files the game uses are copied into `public/`, with Kenney's licence files alongside them.
 
 ## Play
 
-**[Play the demo in the browser](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/index.html)**
-
-![Demo: BSP seed 1 under fog of war, with the shortest-path overlay](media/demo.png)
-
-Pick a seed and a generator, then walk the dungeon under fog of war. The metrics panel uses the same functions as the benchmark.
-
-| Key | Action |
-|---|---|
-| Arrows / WASD | Walk. Reaching the exit loads the next seed. |
-| N | Random seed (or use the seed box and the **random** button) |
-| G | Next generator (or use the select) |
-| F | Toggle fog of war |
-| P | Show the shortest path from the player to the exit |
-| R | Highlight regions the player cannot reach |
-| E | Highlight dead-end cells |
-
-The URL hash (`#gen=wfc&seed=42`) reloads a specific map. The demo starts on BSP, the generator chosen in [Decisions](#decisions). `window.__game` exposes the frame counter and state for the Playwright smoke test.
+**[Play Depths](https://gamedev-portfolio-eight.vercel.app/play/procgen-balance-sim/index.html)**. The original generator demo is at `lab.html`: one map per seed for each generator, with live metrics.
 
 ## Tech
 
-- **Code:** TypeScript with no game engine. The demo draws on a 2D canvas with plain shapes, built with Vite 8.4.2.
-- **Tests:** Vitest 5.1.2 for unit tests and @playwright/test 1.65.2 for the smoke test. CI runs `npm ci`, `tsc --noEmit` and `vitest run` on Node 22.
-- **Randomness:** everything is seeded with mulberry32. Generator output and combat runs are deterministic per seed, and the tests check this with grid hashes and run comparisons.
-- **Benchmarks:** written in TypeScript and run directly by Node's built-in type stripping (`node bench/gen.ts`), so there is no build step and no tsx.
-- **Statistics and charts:** `tools/stats.mjs` computes a seeded percentile bootstrap (10,000 resamples) for every 95% CI. `tools/svgchart.mjs` draws the dependency-free SVG charts.
+- **Code:** TypeScript with no game engine. The game draws on a 2D canvas, built with Vite 8.4.2.
+- **Tests:** Vitest 5.1.2 for unit tests and @playwright/test 1.65.2 for end-to-end tests: smoke, scripted runs to victory and to death, pause on blur, attract mode at a steady frame rate, the boss clip, and phone landscape with touch. CI runs `npm ci`, `tsc --noEmit` and `vitest run` on Node 22.
+- **Rules engine** (`src/game/engine.ts`): seeded, deterministic, no DOM, no timers.
+  - `act(state, intent)` applies one player intent, then every enemy acts. It returns events that the renderer animates and the audio layer plays.
+  - Field of view uses allocation-free shadowcasting, cached per cell for each floor.
+- **Bot** (`src/game/bot.ts`): plays from the same information a player has, meaning visible and explored cells and its own pack. The bench runs it in worker threads (`bench/pool.ts`).
+- **Statistics and charts:** `tools/stats.mjs` computes a seeded percentile bootstrap for every 95% CI. `tools/svgchart.mjs` draws the dependency-free SVG charts.
 
 ```mermaid
 flowchart LR
-  subgraph Maps
-    G["Generator interface<br/>bsp.ts · cellular.ts · wfc.ts"] --> M["analysis/metrics.ts<br/>regions · reachability · dead ends · double BFS"]
-    M --> BG["bench/gen.ts<br/>seeds 1–1,000"]
-    M --> D["demo (canvas)<br/>metrics panel"]
+  subgraph Engine["Rules engine (src/game, no DOM)"]
+    GEN["BSP generator<br/>src/gen"] --> ENG["engine.ts<br/>act(state, intent) → events"]
+    FOV["shadowcast FOV"] --> ENG
   end
-  subgraph Combat
-    S["combat/sim.ts<br/>10 floors, seeded"] --> T["combat/tune.ts<br/>grid search, seeds 0–9,999"]
-    T --> H["bench/combat.ts<br/>held-out 100,000–109,999"]
-  end
-  BG --> R["results/raw/*.json"]
-  H --> R
-  R --> SU["tools/summarize.mjs<br/>summary.json · tables.md · SVG"]
-  SU --> SITE["portfolio site"]
+  ENG --> APP["Depths app<br/>canvas renderer · UI · audio"]
+  ENG --> BOT["bot.ts<br/>scripted player"]
+  BOT --> POOL["bench/combat.ts<br/>worker-thread pool"]
+  POOL --> TUNE["tune.ts<br/>grid search · refine · confirm"]
+  TUNE --> HELD["held-out check<br/>seeds 100,000+"]
+  GBENCH["bench/gen.ts<br/>BSP · CA · WFC × 1,000 seeds"] --> RAW["results/raw/*.json"]
+  HELD --> RAW
+  RAW --> SUM["tools/summarize.mjs<br/>summary.json · SVG"] --> SITE["portfolio site"]
 ```
 
-| Path | What it does |
-|---|---|
-| `src/gen/` | Every generator implements `Generator.generate(seed, w, h) → { grid, stats }`, using `rng.ts` (mulberry32). |
-| `src/gen/wfc.ts` | Simple tiled WFC. Each tile is a 3×3 block of cells with one socket per edge: wall, corridor or room. Ten base tiles give 29 rotations. Cells are collapsed lowest-entropy first, and a contradiction triggers a restart that is counted as a retry. |
-| `src/analysis/metrics.ts` | 4-connected component labelling, BFS, dead-end count, naive corner reachability, and a double-BFS search for the farthest pair of cells (used as start and exit). |
-| `src/combat/sim.ts` | Turn-based runs over 10 floors. Starting stats, loot, potions, elites, crits, dodges and level-ups all come from the seed. |
-| `src/combat/tune.ts` | Staged grid search with common random numbers and a feasibility check. The loss penalises a median that sits right on the 50% boundary. |
-| `bench/`, `tools/` | Benchmarks, summarizer, statistics and charts. |
-| `src/demo/` | Canvas renderer, field-of-view, overlays and metrics panel. It only reads generator output and metrics. |
+### The balance claim is about this bot
+
+"Median floor 5 and 15–25% wins" is measured by having `src/game/bot.ts` play the real rules. It is not a claim about human players. The bot's policy is fixed and written down in the code, and the bench records it with every result:
+
+- **Potions:** drinks one below 40% HP when an enemy is close, or below 25% at any time.
+- **Fighting:** attacks an adjacent enemy, chases visible enemies within 6 tiles, and keeps chasing one it has seen for up to 8 turns.
+- **Loot:** takes visible loot and opens visible chests.
+- **Exploration:** explores until 70% of the floor is seen (or 400 turns have passed), then takes the stairs.
+- **Boons:** takes Flask when below half HP, otherwise the first offered in this order: Might > Vigor > Leech > Guard > Keen > Second Wind > Thorns > Flask.
+- **Limits:** it never dodges telegraphed shots, and it never backtracks for remembered loot.
+
+A careful human who dodges aim lines and plans boons should do better than the bot. A reckless one will do worse. The numbers describe the game as experienced by this policy, which keeps them reproducible and comparable between builds.
 
 ## Experiments
 
 ### 1. Generator comparison (no tuning)
+
+![The same seed from all three generators, with unreachable regions in red](media/generators.png)
 
 - **Setup:** each generator builds one 64×48 map per seed for seeds 1–1,000. The run starts with 30 warm-up maps on unrelated seeds, then times each map with `performance.now()`.
 - **Largest-component share:** the fraction of floor cells in the biggest 4-connected region.
@@ -92,18 +160,20 @@ flowchart LR
 - **Start→exit path:** BFS steps between the farthest pair of cells found by double BFS inside the largest region. This approximates the region's diameter. The demo uses this pair as its start and exit.
 - **Generation time:** median and p95 in ms per map.
 
-### 2. Combat tuning, then a held-out check
+### 2. Combat tuning on the real rules, then a held-out check
 
-The target is that the median floor reached is 5 and that the win rate is between 15% and 25%, aiming for 20%. The median is the "lower median": the smallest floor *f* where at least half of all runs end on floor *f* or earlier.
+The target is that the median floor reached is 5 and that the win rate is between 15% and 25%, aiming for 20%. The median is the "lower median": the smallest floor *f* where at least half of all runs end on floor *f* or earlier. Every run is a full game of Depths played by the bot: generation, combat, items, boons and the Lich. The bench spreads runs over a pool of worker threads, and results are reassembled in seed order, so the output does not depend on the number of workers.
 
-1. **Two knobs:** `hpMult` and `dmgMult` (enemy HP and damage multipliers) on an 11×11 grid from 0.5 to 3.0. Floor growth is fixed at 1. Each config gets 2,000 runs on seeds 0–1,999. A local refinement around the best cell follows.
-2. **Third knob:** only if no two-knob config is feasible, the same grid is repeated for floor-growth scales 0, 0.25, 0.5 and 0.75, followed by another local refinement.
-3. **Confirm:** the 5 best configs are re-run on seeds 0–9,999, and the best one is kept.
-4. **Held-out check:** 10,000 runs on seeds 100,000–109,999, once with the naive knobs (hp×1 dmg×1 floor-growth×1) and once with the tuned ones. These seeds are never used while tuning.
+1. **Two knobs:** `hpMult` and `dmgMult` on a 7×7 grid from 0.8 to 2.6, with floor growth fixed at 1. Each config gets 1,000 bot runs on seeds 0–999, followed by a local refinement around the best cell.
+2. **Third knob:** only if no two-knob config is feasible, the same grid is repeated for floor-growth scales 0.5, 0.75 and 1.25.
+3. **Confirm:** the 5 best configs are re-run on seeds 0–9,999, and the best one is kept. That config ships in the game (`SHIPPED_KNOBS`).
+4. **Held-out check:** 10,000 runs on seeds 100,000–109,999, once with the naive knobs (all multipliers at 1) and once with the tuned ones. These seeds are never used while tuning.
 
-Every config in a stage uses the same seeds (common random numbers). As a result, differences between configs come from the knobs and not from luck.
+Every config in a stage uses the same seeds (common random numbers). The loss penalises a median sitting right on the 50% line, because such a median flips on fresh seeds.
 
 ## Decisions
+
+_The combat decisions and tables below come from the previous benchmark run, which used a simplified combat model. They are rewritten from the final real-rules run after the code freeze._
 
 ### Default generator for the demo
 
@@ -194,11 +264,11 @@ You need Node 22.18 or newer, because the benchmarks run `.ts` files through Nod
 npm ci
 npm run typecheck          # tsc --noEmit
 npm test                   # vitest run
-npm run dev                # demo at http://localhost:5173
+npm run dev                # game at http://localhost:5104 (generator lab at /lab.html)
 
 npm run build              # production build in dist/
 npx playwright install chromium
-npm run smoke              # Playwright: built page loads, canvas renders, __game.frame advances, no page errors
+npm run smoke              # Playwright: smoke + QA (runs to victory/death, blur pause, attract fps, boss clip, phone touch, gamepad)
 
 npm run bench:quick        # smoke-sized benchmarks, written to results/quick/ (git-ignored)
 ```
@@ -208,20 +278,21 @@ These are the full benchmarks behind `results/`, as run by the sprint's benchmar
 ```bash
 node bench/gen.ts --seeds 1-1000 --gens bsp,ca --out results/raw
 node bench/gen.ts --seeds 1-1000 --gens wfc --out results/raw
-node bench/combat.ts --stage tune --out results/raw      # search: seeds 0-1,999; confirm: seeds 0-9,999
-node bench/combat.ts --stage heldout --out results/raw   # held-out: seeds 100,000-109,999
+node bench/combat.ts --stage tune --out results/raw      # real rules + bot, worker threads; search: seeds 0-999 per config; confirm: 0-9,999
+node bench/combat.ts --stage heldout --out results/raw   # held-out: 10,000 runs per config on seeds 100,000-109,999
 node tools/summarize.mjs                                 # results/summary.json, tables.md, *.svg
 ```
 
-Every raw file records the CPU model, `os.loadavg()`, the Node version and the git SHA. All randomness is seeded, so the map metrics and combat outcomes reproduce exactly. Only the millisecond timings vary between machines.
+Every raw file records the CPU model, `os.loadavg()`, the Node version and the git SHA. The combat files also record the bot policy and the worker count. All randomness is seeded, so the map metrics and combat outcomes reproduce exactly, whatever the number of workers (`--workers N`). Only the millisecond timings vary between machines.
 
 ## Limitations
 
 - **Reachability uses naive corner placement on purpose.** A real game would place start and exit inside the largest region, as the demo does, which hides the problem instead of measuring it. The path-length metric is a double-BFS approximation of the region's diameter, not an exact all-pairs value.
 - **Timing comes from one machine and one run per map.** Everything was timed on a single Apple M2 with one timed run per map. Other jobs were sometimes running during the benchmark; load averages are recorded in `results/raw/*.json`. BSP times are close to the resolution of `performance.now()`. Only the deterministic metrics are portable to other machines.
 - **The generators use hand-picked settings and were not tuned.** The settings are CA fill 0.45 with 5 smoothing steps, a BSP minimum leaf size of 9, and a small WFC tileset of 3×3 tiles. WFC therefore fills 63×48 cells and leaves the last column as wall. WFC contradictions were rare with this tileset, so the restart policy was never stress-tested.
-- **The combat model is simple.** It has no positioning, abilities or player choices, and potions are used automatically below 30% HP. The targets constrain the shape of the outcome distribution, not how fun the game is.
-- **The third knob was needed.** Hitting both targets required changing the designed floor-growth curve (floor-growth×0.75) rather than only the HP and damage multipliers.
+- **The balance numbers describe one bot, not people.** The tuner's targets hold for `src/game/bot.ts`, a fixed policy that never dodges telegraphed shots and picks boons from a fixed priority list. Human players will land elsewhere; the value is a reproducible, comparable difficulty measure between builds.
+- **The difficulty knobs are global multipliers.** Enemy HP and damage multipliers, plus a floor-growth scale kept in reserve, shape the outcome distribution. They do not tune individual enemies, item drop rates or boon strength.
+- **The engine rules were frozen before the final tuning run.** Any later rule change invalidates the shipped knobs until the bench is re-run.
 - **Generator choice was not cross-validated.** The generator comparison uses only seeds 1–1,000; nothing was tuned on them, so there is no held-out split for generators.
 
 Built with Claude Code assistance.

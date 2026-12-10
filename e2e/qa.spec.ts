@@ -97,3 +97,45 @@ test.describe('phone landscape with touch', () => {
     expect(errors).toEqual([]);
   });
 });
+
+test('gamepad: X button waits a turn', async ({ page }) => {
+  const errors = watchErrors(page);
+  // Fake a standard gamepad; X (button 2) is pressed while __padOn is set.
+  await page.addInitScript(() => {
+    const t0 = performance.now();
+    const btn = (pressed: boolean) => ({ pressed, touched: pressed, value: pressed ? 1 : 0 });
+    Object.defineProperty(navigator, 'getGamepads', {
+      value: () => {
+        const on = (window as unknown as { __padOn?: boolean }).__padOn === true && performance.now() - t0 > 0;
+        const buttons = Array.from({ length: 17 }, (_, i) => btn(on && i === 2));
+        return [{ id: 'fake', index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons, timestamp: performance.now() }];
+      },
+    });
+  });
+  await startSeed(page, '5');
+  await page.waitForTimeout(500);
+  const before = await page.evaluate(() => window.__game.state!.turn);
+  await page.evaluate(() => { (window as unknown as { __padOn: boolean }).__padOn = true; });
+  await page.waitForTimeout(200);
+  await page.evaluate(() => { (window as unknown as { __padOn: boolean }).__padOn = false; });
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => window.__game.state!.turn)).toBeGreaterThan(before);
+  expect(errors).toEqual([]);
+});
+
+test.describe('small embed (site iframe size)', () => {
+  test.use({ viewport: { width: 640, height: 360 } });
+  test('HUD fits without overlaps', async ({ page }) => {
+    const errors = watchErrors(page);
+    await startSeed(page, '11');
+    await page.waitForTimeout(600);
+    const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
+    const hot = await box('#hotbar'), mini = await box('#minimap'), bars = await box('.bars');
+    expect(hot.x + hot.width).toBeLessThanOrEqual(640);
+    expect(hot.y + hot.height).toBeLessThanOrEqual(360);
+    expect(mini.y + mini.height).toBeLessThan(hot.y);
+    expect(bars.x + bars.width).toBeLessThan(mini.x);
+    await page.screenshot({ path: 'test-results/embed-640.png' });
+    expect(errors).toEqual([]);
+  });
+});

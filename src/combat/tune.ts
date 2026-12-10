@@ -1,0 +1,112 @@
+import type { BatchStats, Knobs } from './sim.ts';
+
+/**
+ * Grid-search tuner for the combat knobs.
+ * Target: median floor reached = 5 AND win rate in [15 %, 25 %], aiming at 20 %.
+ * Stages:
+ *   1. coarse grid over hpMult x dmgMult with floorScale = 1 (2 knobs), then a local refinement
+ *      (quarter- and half-step offsets) around its best cell;
+ *   2. only if no 2-knob config is feasible: the same grid for every other floorScale value
+ *      (the 3rd knob), again followed by a local refinement around the new best cell;
+ *   3. confirm the top candidates on the larger confirmation seed set and keep the best.
+ * Every stage uses common random numbers (the same run seeds for every config), so
+ * differences between configs come from the knobs, not from luck of the draw.
+ */
+export interface Target { median: number; winLo: number; winHi: number; win: number }
+export const TARGET: Target = { median: 5, winLo: 0.15, winHi: 0.25, win: 0.2 };
+
+export interface Evaluated {
+  knobs: Knobs;
+  medianFloor: number;
+  meanFloor: number;
+  winRate: number;
+  runs: number;
+  feasible: boolean;
+  loss: number;
+}
+
+export type Evaluate = (knobs: Knobs, stage: 'search' | 'confirm') => BatchStats;
+
+export const isFeasible = (s: Pick<BatchStats, 'medianFloor' | 'winRate'>, t: Target = TARGET) =>
+  s.medianFloor === t.median && s.winRate >= t.winLo && s.winRate <= t.winHi;
+
+/** Median miss dominates (1 per floor); within the right median, distance to the win target. */
+export const lossOf = (s: Pick<BatchStats, 'medianFloor' | 'winRate'>, t: Target = TARGET) =>
+  Math.abs(s.medianFloor - t.median) + 4 * Math.abs(s.winRate - t.win);
+
+/** Distance from the naive knobs, used only to break ties (prefer the smallest change). */
+const changeSize = (k: Knobs) => Math.abs(k.hpMult - 1) + Math.abs(k.dmgMult - 1) + Math.abs(k.floorScale - 1);
+
+export function evaluateAll(grid: Knobs[], evaluate: Evaluate, stage: 'search' | 'confirm', t: Target = TARGET): Evaluated[] {
+  return grid.map((knobs) => {
+    const s = evaluate(knobs, stage);
+    return { knobs, medianFloor: s.medianFloor, meanFloor: s.meanFloor, winRate: s.winRate, runs: s.runs, feasible: isFeasible(s, t), loss: lossOf(s, t) };
+  });
+}
+
+export const byLoss = (a: Evaluated, b: Evaluated) => a.loss - b.loss || changeSize(a.knobs) - changeSize(b.knobs);
+
+export interface TuneOptions {
+  hpValues: number[];
+  dmgValues: number[];
+  /** Extra floorScale values tried only if the 2-knob grid has no feasible cell. */
+  floorScales: number[];
+  evaluate: Evaluate;
+  /** How many of the best search-stage configs are re-run on the confirmation seeds. */
+  confirmTop?: number;
+  target?: Target;
+}
+
+export interface TuneReport {
+  target: Target;
+  /** Feasible configs found with floorScale fixed at 1 (coarse + refine). */
+  twoKnobFeasible: number;
+  thirdKnobNeeded: boolean;
+  /** Coarse grid results, every floorScale slice that was evaluated. */
+  coarse: Evaluated[];
+  refine: Evaluated[];
+  confirm: Evaluated[];
+  chosen: Evaluated;
+}
+
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
+
+export function tune(o: TuneOptions): TuneReport {
+  const t = o.target ?? TARGET;
+  const grid = (fs: number) => o.hpValues.flatMap((hpMult) => o.dmgValues.map((dmgMult) => ({ hpMult, dmgMult, floorScale: fs })));
+
+  const hpStep = o.hpValues.length > 1 ? o.hpValues[1] - o.hpValues[0] : 0.1;
+  const dmgStep = o.dmgValues.length > 1 ? o.dmgValues[1] - o.dmgValues[0] : 0.1;
+  const refineAround = (best: Evaluated): Evaluated[] => {
+    const offsets = [-0.5, -0.25, 0, 0.25, 0.5];
+    const local: Knobs[] = [];
+    for (const a of offsets) for (const b of offsets) {
+      if (a === 0 && b === 0) continue;
+      const hpMult = round3(best.knobs.hpMult + a * hpStep), dmgMult = round3(best.knobs.dmgMult + b * dmgStep);
+      if (hpMult > 0 && dmgMult > 0) local.push({ hpMult, dmgMult, floorScale: best.knobs.floorScale });
+    }
+    return evaluateAll(local, o.evaluate, 'search', t);
+  };
+
+  // Two knobs first: the coarse grid plus a local refinement around its best cell.
+  const coarse = evaluateAll(grid(1), o.evaluate, 'search', t);
+  const refine = refineAround([...coarse].sort(byLoss)[0]);
+  const twoKnobFeasible = [...coarse, ...refine].filter((e) => e.feasible).length;
+  const thirdKnobNeeded = twoKnobFeasible === 0;
+  if (thirdKnobNeeded) {
+    // Third knob: the same grid for every other floor-growth scale, then refine around the new best.
+    for (const fs of o.floorScales) if (fs !== 1) coarse.push(...evaluateAll(grid(fs), o.evaluate, 'search', t));
+    refine.push(...refineAround([...coarse].sort(byLoss)[0]));
+  }
+
+  const top = [...coarse, ...refine].sort(byLoss).slice(0, o.confirmTop ?? 5);
+  const confirm = evaluateAll(top.map((e) => e.knobs), o.evaluate, 'confirm', t).sort(byLoss);
+  return { target: t, twoKnobFeasible, thirdKnobNeeded, coarse, refine, confirm, chosen: confirm[0] };
+}
+
+/** Evenly spaced values lo..hi inclusive. */
+export const steps = (lo: number, hi: number, step: number): number[] => {
+  const out: number[] = [];
+  for (let v = lo; v <= hi + 1e-9; v += step) out.push(round3(v));
+  return out;
+};

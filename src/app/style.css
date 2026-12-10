@@ -197,3 +197,27 @@ body.attract .hint, body.attract .prompt { display: none; }
   .menu button { padding: 7px 10px; font-size: 12.5px; }
   .title-foot { margin-top: 4px; }
 }
+
+.logo { animation: torch 3.6s infinite steps(1, end); }
+@keyframes torch {
+  0% { text-shadow: 0 2px 0 #b5792a, 0 4px 0 #8a4b1f, 0 6px 0 #5a2a14, 0 10px 24px rgba(232, 106, 58, 0.45), 0 0 60px rgba(242, 193, 78, 0.25); }
+  13% { text-shadow: 0 2px 0 #b5792a, 0 4px 0 #8a4b1f, 0 6px 0 #5a2a14, 0 10px 30px rgba(232, 106, 58, 0.6), 0 0 80px rgba(242, 193, 78, 0.38); }
+  21% { text-shadow: 0 2px 0 #b5792a, 0 4px 0 #8a4b1f, 0 6px 0 #5a2a14, 0 10px 20px rgba(232, 106, 58, 0.35), 0 0 50px rgba(242, 193, 78, 0.2); }
+  47% { text-shadow: 0 2px 0 #b5792a, 0 4px 0 #8a4b1f, 0 6px 0 #5a2a14, 0 10px 28px rgba(232, 106, 58, 0.55), 0 0 72px rgba(242, 193, 78, 0.33); }
+  62% { text-shadow: 0 2px 0 #b5792a, 0 4px 0 #8a4b1f, 0 6px 0 #5a2a14, 0 10px 22px rgba(232, 106, 58, 0.4), 0 0 56px rgba(242, 193, 78, 0.22); }
+  81% { text-shadow: 0 2px 0 #b5792a, 0 4px 0 #8a4b1f, 0 6px 0 #5a2a14, 0 10px 34px rgba(232, 106, 58, 0.65), 0 0 90px rgba(242, 193, 78, 0.4); }
+}
+.panel h2.sub { font-size: 15px; margin: 16px 0 8px; color: #d8cfbf; }
+.codex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; }
+.codex-grid.small { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.codex-card { display: flex; gap: 10px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(30, 26, 40, 0.6); font: 12px var(--mono); }
+.codex-card .sprite { --sz: 48px; }
+.codex-grid.small .codex-card .sprite { --sz: 32px; }
+.codex-card b { display: block; color: var(--gold); text-transform: capitalize; font-size: 13px; }
+.codex-card i { display: block; color: #c9c0d6; font-style: italic; margin: 3px 0 5px; }
+.codex-card .st { color: var(--muted); }
+.codex-card.locked { filter: grayscale(1) brightness(0.35); }
+.codex-card.locked b { color: var(--muted); }
+.panel.intro { max-width: 560px; text-align: center; }
+.intro-line { font: 600 17px/1.5 var(--sans); color: #efe9dc; margin: 0 0 8px; }
+.coach { border-color: var(--gold) !important; }

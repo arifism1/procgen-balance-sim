@@ -59,6 +59,8 @@
           <button data-action="achievements">Achievements <small id="ach-count"></small></button>
           <button data-action="history">Run history</button>
           <button data-action="settings">Settings</button>
+          <button data-action="tutorial">Tutorial</button>
+          <button data-action="codex">Bestiary</button>
           <button data-action="howto">How to play</button>
           <button data-action="credits">Credits</button>
         </nav>
@@ -73,6 +75,7 @@
           <button data-action="resume" class="primary">Resume</button>
           <button data-action="settings">Settings</button>
           <button data-action="howto">How to play</button>
+          <button data-action="codex">Bestiary</button>
           <button data-action="abandon">Abandon run</button>
         </nav>
       </div>
@@ -126,7 +129,7 @@
         <h2>How to play</h2>
         <div class="howto-grid">
           <div><kbd>←↑↓→</kbd> <kbd>WASD</kbd> move · walk into an enemy to attack · click a tile to walk there</div>
-          <div><kbd>Space</kbd> <kbd>&gt;</kbd> take the stairs · <kbd>.</kbd> <kbd>Z</kbd> wait a turn</div>
+          <div><kbd>Space</kbd> <kbd>&gt;</kbd> take the stairs · <kbd>.</kbd> <kbd>Z</kbd> wait a turn · <kbd>O</kbd> <kbd>X</kbd> auto-explore</div>
           <div><kbd>1</kbd>–<kbd>9</kbd> drink, read or equip from your pack</div>
           <div><kbd>Esc</kbd> pause · <kbd>M</kbd> mute · <kbd>F1</kbd> <kbd>`</kbd> engineering overlay</div>
         </div>
@@ -158,6 +161,41 @@
         <h2>Achievements</h2>
         <div id="ach-list" class="ach-grid"></div>
         <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
+    <section id="codex" class="screen overlay">
+      <div class="panel wide">
+        <h2>Bestiary</h2>
+        <p class="muted">Creatures unlock as you meet them. Stats are base values before depth scaling.</p>
+        <div id="codex-list" class="codex-grid"></div>
+        <h2 class="sub">Items</h2>
+        <div id="codex-items" class="codex-grid small"></div>
+        <h2 class="sub">Boons</h2>
+        <div id="codex-boons" class="codex-grid small"></div>
+        <nav class="menu row"><button data-action="back" class="primary">Back</button></nav>
+      </div>
+    </section>
+
+    <section id="intro" class="screen overlay">
+      <div class="panel intro">
+        <p class="intro-line">For a hundred years the Lich has held the depths. Many went down. None came back.</p>
+        <p class="muted">Ten floors. Turn-based: nothing moves until you do.</p>
+        <nav class="menu row">
+          <button data-action="tutorial">Play the tutorial (2 min)</button>
+          <button data-action="descend-now" class="primary">Descend</button>
+        </nav>
+      </div>
+    </section>
+
+    <section id="tutdone" class="screen overlay">
+      <div class="panel intro">
+        <h2>You're ready</h2>
+        <p class="intro-line">Move, fight, drink, dodge, descend, choose. The rest you learn the hard way.</p>
+        <nav class="menu row">
+          <button data-action="new" class="primary">Start a real run</button>
+          <button data-action="title">Title</button>
+        </nav>
       </div>
     </section>
 

@@ -8,12 +8,14 @@ import { Audio, Music, type Mood, type Sfx } from './audio.ts';
 import { loadFame, loadHistory, loadSettings, pushFame, pushHistory, saveSettings, type RunRecord, type Settings } from './store.ts';
 import { ACHIEVEMENTS, checkAchievements, unlocked, type Achievement } from './achievements.ts';
 import { runScore, SCORE_RULE } from '../game/score.ts';
+import { LORE, loadCodex, meet, slay } from './codex.ts';
+import { tutorialState, TUTORIAL_STEPS } from './tutorial.ts';
 
 /**
  * App shell: screens, input, HUD and audio around the engine. The engine never sees the DOM;
  * this file turns key presses, clicks and taps into intents and engine events into sound and animation.
  */
-type Screen = 'loading' | 'title' | 'game' | 'boons' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits' | 'fame' | 'achievements';
+type Screen = 'loading' | 'title' | 'game' | 'boons' | 'pause' | 'recap' | 'settings' | 'history' | 'howto' | 'credits' | 'fame' | 'achievements' | 'codex' | 'intro' | 'tutdone';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('world');
@@ -26,7 +28,8 @@ let view: GameView;
 let screen: Screen = 'loading';
 let overlayReturn: Screen = 'title';
 let game: GameState | null = null;
-let mode: RunRecord['mode'] = 'new';
+let mode: RunRecord['mode'] | 'tutorial' = 'new';
+let tutStep = 0;
 let backdropGame: GameState | null = null;
 let backdropTimer = 0;
 let lastInput = 0;
@@ -72,8 +75,8 @@ function todayKey() {
 }
 
 // ---------------- screens ----------------
-const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits', 'boons', 'fame', 'achievements'];
-const SECTIONS = ['loading', 'title', 'boons', 'pause', 'recap', 'settings', 'history', 'howto', 'credits', 'fame', 'achievements'];
+const OVERLAYS: Screen[] = ['pause', 'recap', 'settings', 'history', 'howto', 'credits', 'boons', 'fame', 'achievements', 'codex', 'intro', 'tutdone'];
+const SECTIONS = ['loading', 'title', 'boons', 'pause', 'recap', 'settings', 'history', 'howto', 'credits', 'fame', 'achievements', 'codex', 'intro', 'tutdone'];
 
 /** Music by depth: floors 1-3, 4-6, 7-9 each have their own mood; floor 10 is the boss theme. */
 function moodFor(): Mood {
@@ -88,7 +91,7 @@ function show(next: Screen) {
   const prev = screen;
   if (OVERLAYS.includes(next) && !OVERLAYS.includes(prev)) overlayReturn = prev;
   screen = next;
-  const titleUnder = OVERLAYS.includes(next) && overlayReturn === 'title' && next !== 'pause' && next !== 'recap' && next !== 'boons';
+  const titleUnder = OVERLAYS.includes(next) && overlayReturn === 'title' && !['pause', 'recap', 'boons', 'tutdone'].includes(next);
   for (const id of SECTIONS) $(id).classList.toggle('active', id === next || (id === 'title' && titleUnder));
   const inGame = next === 'game' || next === 'pause' || next === 'recap' || next === 'boons' || (OVERLAYS.includes(next) && overlayReturn === 'game');
   $('hud').classList.toggle('hidden', !inGame);
@@ -98,6 +101,7 @@ function show(next: Screen) {
   if (next === 'history') buildHistory();
   if (next === 'fame') buildFame();
   if (next === 'achievements') buildAchievements();
+  if (next === 'codex') buildCodex();
   hideTooltip();
   const first = document.querySelector<HTMLButtonElement>(`#${next} .menu button, #${next} .boon-card`);
   if (first && next !== 'game') first.focus({ preventScroll: true });
@@ -121,6 +125,7 @@ async function transition(fn: () => void) {
 function startRun(seed: number, m: RunRecord['mode']) {
   void transition(() => {
     mode = m;
+    $('hint').classList.remove('on', 'coach');
     stopBackdrop();
     game = newRun(seed);
     metrics = null;
@@ -152,12 +157,13 @@ function endRun() {
   walk = null;
   const before = bests(loadHistory());
   const rec: RunRecord = {
-    date: new Date().toISOString(), seed: s.seed, mode, won: s.status === 'won', floor: s.floor, turns: s.turn,
+    date: new Date().toISOString(), seed: s.seed, mode: mode === 'tutorial' ? 'custom' : mode, won: s.status === 'won', floor: s.floor, turns: s.turn,
     kills: s.kills, level: s.player.level, killedBy: s.killedBy, gold: s.gold, boons: s.boons.length, damage: s.stats.damageDealt,
     score: runScore(s),
   };
-  const rank = ATTRACT ? 0 : pushFame(rec);
-  if (!ATTRACT) { pushHistory(rec); announce(checkAchievements(s, [], { daily: mode === 'daily', ended: true })); }
+  const recording = !ATTRACT && mode !== 'tutorial';
+  const rank = recording ? pushFame(rec) : 0;
+  if (recording) { pushHistory(rec); announce(checkAchievements(s, [], { daily: mode === 'daily', ended: true })); }
   renderBest();
   setTimeout(() => {
     $('recap-title').textContent = rec.won ? 'VICTORY' : 'You died';
@@ -283,6 +289,11 @@ const MOVES: Record<string, [number, number]> = {
 
 function doIntent(intent: Intent, fromWalk = false) {
   if (!game || game.status !== 'playing' || screen !== 'game') return;
+  if (intent.type === 'boon' || game.pendingBoons) {
+    // Boons always go through the picker path (it ends the tutorial and shows the floor banner).
+    if (intent.type === 'boon') chooseBoon(intent.index);
+    return;
+  }
   if (!fromWalk) walk = null;
   const now = performance.now();
   if (!fromWalk && !ATTRACT && now - lastInput < 75) return;
@@ -303,6 +314,7 @@ function handleEvents(ev: GameEvent[]) {
     audio.play('stinger', { vol: 0.8 });
     music.play(moodFor());
     refreshHud();
+    if (mode === 'tutorial') { coach('Every staircase offers a boon: a permanent gift for this run. Pick one with 1, 2 or 3.'); }
     if (s.pendingBoons && !ATTRACT) setTimeout(() => openBoons(), 380);
     else floorBanner();
     return;
@@ -333,7 +345,12 @@ function handleEvents(ev: GameEvent[]) {
       case 'won': break;
     }
   }
-  if (!ATTRACT) { contextualHints(ev); announce(checkAchievements(s, ev, { daily: mode === 'daily', ended: false })); }
+  if (!ATTRACT) {
+    meet(s.enemies.filter((e) => e.hp > 0 && s.visible[e.y * s.w + e.x] && (e.awake || e.ai !== 'ambusher')).map((e) => e.kind as EnemyKind));
+    for (const e of ev) if (e.t === 'die') slay(e.kind as EnemyKind);
+    if (mode === 'tutorial') advanceTutorial();
+    else { contextualHints(ev); announce(checkAchievements(s, ev, { daily: mode === 'daily', ended: false })); }
+  }
   const p = s.player;
   const onStairs = !!s.stairs && p.x === s.stairs.x && p.y === s.stairs.y;
   $('prompt').textContent = onStairs ? 'Space · descend the stairs' : '';
@@ -358,6 +375,12 @@ function chooseBoon(i: number) {
   show('game');
   view.onEvents(ev);
   refreshHud();
+  if (mode === 'tutorial') {
+    $('hint').classList.remove('on', 'coach');
+    try { localStorage.setItem('depths.tutorial.v1', '1'); } catch { /* ignore */ }
+    show('tutdone');
+    return;
+  }
   floorBanner();
 }
 
@@ -390,6 +413,7 @@ window.addEventListener('keydown', (e) => {
     if (mv) { e.preventDefault(); doIntent({ type: 'move', dx: mv[0], dy: mv[1] }); return; }
     if (e.key === ' ' || e.key === '>' || e.key === 'Enter') { e.preventDefault(); doIntent({ type: 'descend' }); return; }
     if (e.key === '.' || e.key === 'z' || e.key === 'Z') { doIntent({ type: 'wait' }); return; }
+    if (e.key === 'o' || e.key === 'O' || e.key === 'x' || e.key === 'X') { autoExplore(); return; }
     if (/^[1-9]$/.test(e.key)) { doIntent({ type: 'use', slot: Number(e.key) - 1 }); return; }
     if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') { audio.play('ui'); show('pause'); return; }
     return;
@@ -512,7 +536,12 @@ document.addEventListener('click', (e) => {
 function menuAction(a: string) {
   if (a !== 'back') audio.play('ui');
   switch (a) {
-    case 'new': startRun(Math.floor(Math.random() * 1_000_000_000), 'new'); break;
+    case 'new':
+      if (!localStorage.getItem('depths.intro.v1')) { try { localStorage.setItem('depths.intro.v1', '1'); } catch { /* ignore */ } show('intro'); break; }
+      startRun(Math.floor(Math.random() * 1_000_000_000), 'new');
+      break;
+    case 'descend-now': startRun(Math.floor(Math.random() * 1_000_000_000), 'new'); break;
+    case 'tutorial': startTutorial(); break;
     case 'daily': startRun(hashString(`depths-daily-${todayKey()}`) % 1_000_000_000, 'daily'); break;
     case 'custom': {
       const v = ($('custom-seed') as HTMLInputElement).value.trim();
@@ -520,8 +549,8 @@ function menuAction(a: string) {
       startRun(/^\d+$/.test(v) ? Number(v) % 4294967296 : hashString(v) % 1_000_000_000, 'custom');
       break;
     }
-    case 'retry': if (game) startRun(game.seed, mode); break;
-    case 'title': void transition(() => { game = null; startBackdrop(); show('title'); }); break;
+    case 'retry': if (mode === 'tutorial') startTutorial(); else if (game) startRun(game.seed, mode); break;
+    case 'title': void transition(() => { game = null; $('hint').classList.remove('on', 'coach'); startBackdrop(); show('title'); }); break;
     case 'resume': show('game'); break;
     case 'pause': if (screen === 'game') show('pause'); break;
     case 'abandon':
@@ -552,7 +581,7 @@ function refreshHud() {
   $('hp-fill').parentElement!.classList.toggle('low', p.hp <= p.maxHp * 0.3);
   $('xp-fill').style.width = `${(100 * p.xp) / p.xpNext}%`;
   $('xp-text').textContent = `LV ${p.level} · XP ${p.xp}/${p.xpNext}`;
-  $('floor-text').textContent = `Floor ${s.floor}/${FLOORS}`;
+  $('floor-text').textContent = mode === 'tutorial' && s.floor === 0 ? 'Tutorial' : `Floor ${s.floor}/${FLOORS}`;
   $('seed-text').textContent = `turn ${s.turn} · seed ${s.seed}`;
   $('gear').innerHTML = `<span class="slot">${p.weapon ? spriteDiv(ITEMS[p.weapon].sprite, 'sprite sm') : '<span class="muted">fists</span>'} ATK ${p.atk}</span>`
     + `<span class="slot">${p.armor ? spriteDiv(ITEMS[p.armor].sprite, 'sprite sm') : ''} DEF ${p.def}</span>`;
@@ -690,6 +719,90 @@ function toast(msg: string) {
   t.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => t.classList.remove('on'), 1600);
+}
+
+// ---------------- tutorial ----------------
+function startTutorial() {
+  void transition(() => {
+    mode = 'tutorial';
+    stopBackdrop();
+    game = tutorialState();
+    tutStep = 0;
+    metrics = null;
+    walk = null;
+    view.backdrop = false;
+    view.setState(game);
+    view.dim = 0;
+    view.zoom = settings.zoom;
+    show('game');
+    refreshHud();
+    banner('TUTORIAL', 'six rooms, six lessons');
+    coach(TUTORIAL_STEPS[0].text);
+  });
+}
+
+function advanceTutorial() {
+  const s = game!;
+  let moved = false;
+  while (tutStep < TUTORIAL_STEPS.length && TUTORIAL_STEPS[tutStep].done(s)) { tutStep++; moved = true; }
+  if (moved && tutStep < TUTORIAL_STEPS.length) { coach(TUTORIAL_STEPS[tutStep].text); audio.play('achievement', { vol: 0.5 }); }
+}
+
+/** Persistent tutorial instruction (stays until the step is done). */
+function coach(text: string) {
+  clearTimeout(hintTimer);
+  $('hint').innerHTML = `<span>${text}</span>`;
+  $('hint').classList.add('on', 'coach');
+}
+
+// ---------------- bestiary ----------------
+function buildCodex() {
+  const c = loadCodex();
+  $('codex-list').innerHTML = (Object.keys(ENEMIES) as EnemyKind[]).map((k) => {
+    const d = ENEMIES[k];
+    if (!c.seen[k]) return `<div class="codex-card locked">${spriteDiv(d.sprite)}<div><b>???</b><i>Not yet met.</i></div></div>`;
+    const where = k === 'mimic' ? 'hides in chests' : d.minFloor === d.maxFloor ? `floor ${d.minFloor}` : `floors ${d.minFloor}–${d.maxFloor}`;
+    return `<div class="codex-card">${spriteDiv(d.sprite)}<div><b>${d.name}</b><i>${LORE[k]}</i>`
+      + `<span class="st">HP ${d.hp} · ATK ${d.atk} · DEF ${d.def} · speed ${d.speed} · sight ${d.sight}${d.range ? ` · range ${d.range}` : ''}<br>AI: ${d.ai} · ${where} · slain ${c.slain[k] ?? 0}</span></div></div>`;
+  }).join('');
+  $('codex-items').innerHTML = Object.values(ITEMS).map((d) => `<div class="codex-card">${spriteDiv(d.sprite)}<div><b>${d.name}</b><span class="st">${d.desc}</span></div></div>`).join('');
+  $('codex-boons').innerHTML = Object.values(BOONS).map((d) => `<div class="codex-card">${spriteDiv(d.sprite)}<div><b>${d.name}</b><span class="st">${d.desc}</span></div></div>`).join('');
+}
+
+// ---------------- auto-explore (QoL) ----------------
+/** Walks to the nearest unexplored edge (or the stairs once the floor is explored); same stop rules as click-to-move. */
+function autoExplore() {
+  const s = game;
+  if (!s || screen !== 'game' || s.status !== 'playing') return;
+  const w = s.w, n = w * s.h;
+  const prev = new Int32Array(n).fill(-1);
+  const q = new Int32Array(n);
+  const start = s.player.y * w + s.player.x;
+  let head = 0, tail = 0, goal = -1;
+  prev[start] = start; q[tail++] = start;
+  const frontier = (c: number) => {
+    const x = c % w, y = (c / w) | 0;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < w && ny < s.h && !s.explored[ny * w + nx]) return true;
+    }
+    return false;
+  };
+  while (head < tail) {
+    const c = q[head++];
+    if (c !== start && frontier(c)) { goal = c; break; }
+    const x = c % w, y = (c / w) | 0;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx, ny = y + dy, nb = ny * w + nx;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= s.h || prev[nb] >= 0 || !s.explored[nb] || !isFloor(s, nx, ny)) continue;
+      prev[nb] = c; q[tail++] = nb;
+    }
+  }
+  let target: Point | null = goal >= 0 ? { x: goal % w, y: (goal / w) | 0 } : null;
+  if (!target && s.stairs && s.explored[s.stairs.y * w + s.stairs.x]) { target = s.stairs; toast('Floor explored: heading for the stairs'); }
+  if (!target) { toast('Nothing left to explore'); return; }
+  const path = walkPath(s, target);
+  if (path.length >= 2) walk = { path: path.slice(1), seen: visibleThreats(s), hp: s.player.hp };
 }
 
 // ---------------- banner, hints ----------------

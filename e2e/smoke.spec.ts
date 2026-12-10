@@ -14,6 +14,9 @@ test('game boots to the title, starts a run and plays without page errors', asyn
   await page.waitForFunction((f) => window.__game.frame > f + 10, f0);
 
   await page.click('button[data-action="new"]');
+  // The very first New run shows a one-time intro card.
+  await expect(page.locator('#intro.active')).toBeVisible();
+  await page.click('#intro button[data-action="descend-now"]');
   await page.waitForFunction(() => window.__game.screen === 'game');
   for (const k of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'd', 's']) {
     await page.keyboard.press(k);

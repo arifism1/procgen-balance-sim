@@ -520,6 +520,26 @@ export class GameView {
     this.particles = this.particles.filter((p) => p.life < p.max);
     this.drawMotes(dt, vt, pp, toScreen, ts, dpr);
 
+    // ---- off-screen stairs indicator (once the stairs have been seen) ----
+    if (!all && s.stairs && s.explored[s.stairs.y * s.w + s.stairs.x]) {
+      const [qx, qy] = toScreen(s.stairs.x + 0.5, s.stairs.y + 0.5);
+      const m = 36 * dpr;
+      if (qx < m || qy < m || qx > W - m || qy > H - m) {
+        const [cx, cy] = toScreen(pp.x + 0.5, pp.y + 0.5);
+        const ang = Math.atan2(qy - cy, qx - cx);
+        const ex = Math.min(W - m, Math.max(m, qx)), ey = Math.min(H - m, Math.max(m, qy));
+        const pulse = 0.6 + 0.4 * Math.sin(vt / 260);
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(ang);
+        ctx.fillStyle = `rgba(111,211,160,${pulse})`;
+        ctx.beginPath();
+        ctx.moveTo(12 * dpr, 0); ctx.lineTo(-8 * dpr, -8 * dpr); ctx.lineTo(-4 * dpr, 0); ctx.lineTo(-8 * dpr, 8 * dpr);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // ---- engineering overlay: start->stairs path and FOV ring ----
     if (this.overlay && this.overlayPath.length) {
       ctx.fillStyle = 'rgba(127,183,255,0.7)';

@@ -139,3 +139,27 @@ test.describe('small embed (site iframe size)', () => {
     expect(errors).toEqual([]);
   });
 });
+
+test('first New run shows the intro card; tutorial can be finished; bestiary fills in', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  await page.goto('/index.html');
+  await expect(page.locator('#title.active')).toBeVisible({ timeout: 15_000 });
+  await page.click('#title button[data-action="new"]');
+  await expect(page.locator('#intro.active')).toBeVisible();
+  await page.click('#intro button[data-action="tutorial"]');
+  await page.waitForFunction(() => window.__game.screen === 'game' && window.__game.state!.floor === 0);
+  await expect(page.locator('#hint')).toContainText('Move');
+  // Let the bot walk the tutorial; boon screens are picked through the UI path.
+  await page.waitForFunction(() => {
+    const g = window.__game;
+    if (g.screen === 'game' || g.screen === 'boons') g.bot();
+    return g.screen === 'tutdone' || g.screen === 'recap';
+  }, null, { timeout: 60_000, polling: 30 });
+  await expect(page.locator('#tutdone.active')).toBeVisible();
+  await page.click('#tutdone button[data-action="title"]');
+  await expect(page.locator('#title.active')).toBeVisible();
+  await page.click('#title button[data-action="codex"]');
+  await expect(page.locator('#codex-list .codex-card:not(.locked)').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
